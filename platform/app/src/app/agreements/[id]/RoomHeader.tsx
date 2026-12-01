@@ -89,24 +89,21 @@ export function RoomHeader({ room, buyer, step, terminal, agentKey, revokedKeys,
   // A busy answer is asked again after a back-off rather than at the next change of chain state, which may be minutes
   // away (1 Dec 2026: the due item went unpaid while the RPC was busy).
   const [tickRetry, setTickRetry] = useState(0);
+  const inFlight = useRef(false);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(retryTimer.current), []);
   useEffect(() => {
-    if (!demoRoom || !isBuyer || status !== "active" || !dueNow || asked.current === version) return;
+    if (!demoRoom || !isBuyer || status !== "active" || !dueNow || inFlight.current || asked.current === version) return;
     asked.current = version;
-    let cancelled = false, answered = false;
-    let t: ReturnType<typeof setTimeout> | undefined;
-    const again = () => { asked.current = null; setTickRetry((n) => n + 1); };
-    void tick()
-      .then((wait) => {
-        if (wait === null) answered = true;
-        else if (!cancelled) t = setTimeout(again, wait);
-      })
-      .catch(() => { if (!cancelled) t = setTimeout(again, tickDelay.current); });
-    return () => {
-      cancelled = true;
-      clearTimeout(t);
-      // a look still in flight or waiting to be asked again is not lost when the effect runs again for another reason
-      if (!answered) asked.current = null;
+    inFlight.current = true;
+    clearTimeout(retryTimer.current);
+    const again = (wait: number) => {
+      retryTimer.current = setTimeout(() => { asked.current = null; setTickRetry((n) => n + 1); }, wait);
     };
+    void tick()
+      .then((wait) => { if (wait !== null) again(wait); })
+      .catch(() => again(tickDelay.current))
+      .finally(() => { inFlight.current = false; setTickRetry((n) => n + 1); });
   }, [demoRoom, isBuyer, status, dueNow, version, tick, tickRetry]);
 
   return (
