@@ -110,11 +110,29 @@ export function DemoPanel({ agreement: a, items = [], explorer, noDeal = null }:
     return () => { stop = true; clearTimeout(t); };
   }, [auto, closed, signedIn, runStep]);
 
+  // The agent's public key, read once per change of the room. A busy answer (or none) keeps what was shown and asks
+  // again after a back-off: without the key there is no "Start the demo agent", and the room may not change for minutes.
+  const [keyRetry, setKeyRetry] = useState(0);
+  const keyDelay = useRef(POLL_MS);
   useEffect(() => {
     if (a.state !== "Executing" || !signedIn) return;
+    let cancelled = false;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const later = (retryAfter: string | null) => {
+      if (cancelled) return;
+      keyDelay.current = nextPollDelay(keyDelay.current, true, retryAfter ? Number(retryAfter) : null);
+      t = setTimeout(() => setKeyRetry((n) => n + 1), keyDelay.current);
+    };
     void fetch("/api/demo-agent", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ agreement: a.account, action: "key" }) })
-      .then((r) => (r.ok ? r.json() : null)).then((b: { publicKey: string; installed: boolean } | null) => setAgentKey(b)).catch(() => setAgentKey(null));
-  }, [a.account, a.state, a.agent_key, signedIn]);
+      .then(async (r) => {
+        if (isBusyStatus(r.status)) { later(r.headers.get("retry-after")); return; }
+        keyDelay.current = POLL_MS;
+        const b = r.ok ? ((await r.json()) as { publicKey: string; installed: boolean }) : null;
+        if (!cancelled) setAgentKey(b);
+      })
+      .catch(() => later(null));
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [a.account, a.state, a.agent_key, signedIn, keyRetry]);
 
   async function startAgent() {
     if (!client || !agentKey) return;

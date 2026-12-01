@@ -119,14 +119,31 @@ export function rpcFailureKind(e: unknown): RpcFailureKind | null {
   return null;
 }
 
-/** Every endpoint failed with a rate limit or a transport error. The message names the last cause, never a key. */
+/**
+ * One endpoint's failure in words, with every URL cut to its host. near-api-js names a 5xx or 408 in its message
+ * ("Internal server error", "<url> Bad Gateway") but makes a 429's message the response body alone, so that one gets
+ * its status in front.
+ */
+function failureText(error: unknown, urls: string[], max: number): string {
+  let text = error instanceof Error ? error.message : String(error);
+  for (const u of [...urls].sort((a, b) => b.length - a.length)) text = text.split(u).join(rpcHost(u));
+  const http = (error as { cause?: unknown } | null)?.cause === 429 ? "HTTP 429 " : "";
+  return `${http}${text.replace(/\s+/g, " ").trim()}`.slice(0, max);
+}
+
+/**
+ * Every endpoint failed with a rate limit or a transport error. The message names the last cause and each other
+ * endpoint's last one (an HTTP 429 from one provider and a gateway's refusal from another read differently), never a
+ * key: URLs are cut to their host.
+ */
 export class RpcUnavailableError extends Error {
   readonly code = "RPC_UNAVAILABLE";
-  constructor(readonly method: string, readonly rateLimited: boolean, readonly attempts: number, last: { url: string; error: unknown }, urls: string[] = [last.url]) {
-    let cause = last.error instanceof Error ? last.error.message : String(last.error);
-    // near-api-js puts the full URL in some messages ("<url> Bad Gateway"); keep only the host.
-    for (const u of [...urls].sort((a, b) => b.length - a.length)) cause = cause.split(u).join(rpcHost(u));
-    super(`NEAR RPC unavailable: ${attempts} attempt(s) across ${urls.length} endpoint(s) failed for ${method}; last ${rpcHost(last.url)}: ${cause.slice(0, 300)}`,
+  constructor(
+    readonly method: string, readonly rateLimited: boolean, readonly attempts: number, last: { url: string; error: unknown }, urls: string[] = [last.url],
+    others: { url: string; error: unknown }[] = [],
+  ) {
+    const also = others.filter((o) => o.url !== last.url).map((o) => `${rpcHost(o.url)}: ${failureText(o.error, urls, 120)}`);
+    super(`NEAR RPC unavailable: ${attempts} attempt(s) across ${urls.length} endpoint(s) failed for ${method}; last ${rpcHost(last.url)}: ${failureText(last.error, urls, 300)}${also.length ? `; before it ${also.join("; ")}` : ""}`,
       { cause: last.error });
     this.name = "RpcUnavailableError";
   }
@@ -211,6 +228,8 @@ export class RotatingRpcProvider extends JsonRpcProvider {
   /** A JSON-RPC call by method name with failover; what every near-api-js method on this provider goes through. */
   async request<T>(method: string, params: object): Promise<T> {
     let last: { url: string; error: unknown } | undefined;
+    // each endpoint's last failure, for the error when every one fails
+    const failed = new Map<number, unknown>();
     let rateLimited = false;
     let attempts = 0;
     for (let round = 0; round < this.opts.rounds; round++) {
@@ -230,10 +249,12 @@ export class RotatingRpcProvider extends JsonRpcProvider {
           if (kind === "rate_limit") rateLimited = true;
           this.coolUntil.set(i, Date.now() + this.opts.cooldownMs);
           last = { url: this.urls[i]!, error: e };
+          failed.set(i, e);
         }
       }
     }
-    throw new RpcUnavailableError(method, rateLimited, attempts, last!, this.urls);
+    const others = [...failed].map(([i, error]) => ({ url: this.urls[i]!, error }));
+    throw new RpcUnavailableError(method, rateLimited, attempts, last!, this.urls, others);
   }
 
   /**

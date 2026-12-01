@@ -17,6 +17,7 @@ import { AgentWork, WorkToggle, useTranscript } from "./AgentWork";
 import { useRoomActivity } from "./useRoomActivity";
 import styles from "./header.module.css";
 import { TxLink } from "@/components/TxLink";
+import { POLL_MS, isBusyStatus, nextPollDelay } from "@/components/pollbackoff";
 
 export interface HeaderProps {
   room: string;
@@ -64,23 +65,49 @@ export function RoomHeader({ room, buyer, step, terminal, agentKey, revokedKeys,
   const org = useOrg();
   const asked = useRef<string | null>(null);
   const [needsConfirm, setNeedsConfirm] = useState(false);
-  const tick = useCallback(async () => {
+  /** Asks the agent to look; returns how long to wait before asking again when the network was busy, else null. */
+  const tickDelay = useRef(POLL_MS);
+  const tick = useCallback(async (): Promise<number | null> => {
     const ask = () => fetch("/api/demo-agent", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ agreement: room, action: "tick" }) });
     let r = await ask();
     if (r.status === 401) {
-      if (w.method !== "throwaway") { setNeedsConfirm(true); return; }
-      if (!(await org.confirm())) return;
+      if (w.method !== "throwaway") { setNeedsConfirm(true); return null; }
+      if (!(await org.confirm())) return null;
       r = await ask();
     }
     setNeedsConfirm(false);
+    if (isBusyStatus(r.status)) {
+      const ra = r.headers.get("retry-after");
+      tickDelay.current = nextPollDelay(tickDelay.current, true, ra ? Number(ra) : null);
+      return tickDelay.current;
+    }
+    tickDelay.current = POLL_MS;
     const b = r.ok ? ((await r.json()) as { paid?: boolean }) : null;
     if (b?.paid) refreshSoon();
+    return null;
   }, [room, w.method, org, refreshSoon]);
+  // A busy answer is asked again after a back-off rather than at the next change of chain state, which may be minutes
+  // away (1 Dec 2026: the due item went unpaid while the RPC was busy).
+  const [tickRetry, setTickRetry] = useState(0);
   useEffect(() => {
     if (!demoRoom || !isBuyer || status !== "active" || !dueNow || asked.current === version) return;
     asked.current = version;
-    void tick().catch(() => undefined);
-  }, [demoRoom, isBuyer, status, dueNow, version, tick]);
+    let cancelled = false, answered = false;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const again = () => { asked.current = null; setTickRetry((n) => n + 1); };
+    void tick()
+      .then((wait) => {
+        if (wait === null) answered = true;
+        else if (!cancelled) t = setTimeout(again, wait);
+      })
+      .catch(() => { if (!cancelled) t = setTimeout(again, tickDelay.current); });
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+      // a look still in flight or waiting to be asked again is not lost when the effect runs again for another reason
+      if (!answered) asked.current = null;
+    };
+  }, [demoRoom, isBuyer, status, dueNow, version, tick, tickRetry]);
 
   return (
     <div className={styles.header}>

@@ -1124,3 +1124,51 @@ Not fixed and stated: the relayer and the agent service each keep their own nonc
 - **Not done.** Rooms created before release 7 keep their release and their `0.05` NEAR deposit; one still `Sealed`
   cannot be negotiated. The hosted app shows the new `No deal` causes, the verify panel and the de-listed `release` line
   once this lands on `main` and Railway redeploys; the contract fix was live as soon as release 7 was current.
+
+## 39. The hosted demo's own RPC load, and a busy read that read as an answer (1 Dec 2026)
+
+- **What failed.** Both Demo health runs of 1 Dec 2026 (06:11 and 07:41 UTC) failed "Try a deal" twice. Each first
+  attempt (`a135.accord-v2.testnet`, `a136.accord-v2.testnet`) spent about 30 minutes on `503` busy answers from
+  `/api/demo-counterparty/step`, `/api/relay`, `/api/relay/status` and `/api/agreements/<id>/activity` and ended `the
+  deadline passed before revoke`; each retry got a `503` from `/api/faucet` at `9 s`, stayed on the page's first step
+  and ended `no room before the deadline`. The 00:11 UTC run had passed on the same deployments.
+- **Where it came from.** The Railway logs (project `victorious-curiosity`, services `accord`, `accord-keeper`,
+  `accord-agent`) show every service failing the same way from 05:07 to 08:31 UTC, outside the runs too: `NEAR RPC
+  unavailable: 6 attempt(s) across 3 endpoint(s) failed for query; last https://near-testnet.drpc.org: Unknown RPC
+  error`. The three endpoints are `NEAR_RPC_URL` (`test.rpc.fastnear.com`, the same on all three services) and the
+  SDK's fallbacks `rpc.testnet.fastnear.com` and `near-testnet.drpc.org`. FastNEAR rate limited (`rateLimited: true`;
+  the error named only the last endpoint, so which FastNEAR answer was a `429` is not logged) and dRPC's free tier
+  answered with a JSON-RPC error that has no nearcore shape. The same endpoints answered at once from outside Railway.
+  Railway's network flow logs give the cause: in seven 3-minute samples from 16:30 on 30 Nov to 04:30 on 1 Dec, before
+  the failures, `55` to `60%` of the keeper's RPC bytes already went to dRPC, which the provider only uses after both
+  FastNEAR hosts failed; from 05:30 dRPC took `15` to `16%` and the reads failed. The keeper read every agreement each
+  loop (`2` list pages and `136` `get_agreement` calls every `47 s`, about `3` a second around the clock) although
+  `130` had ended (`77` Settled, `39` Cancelled, `14` NoDeal): more than FastNEAR's free tier lets one Railway egress
+  have, so the overflow ran on dRPC's free tier all day. dRPC's free limit is per IP and lower under regional demand
+  (https://drpc.org/docs/howitworks/ratelimiting); when it dropped, every endpoint refused. The keeper logged the same
+  failures between 02:00 and 09:00 UTC on 29 Nov 2026. It was not the Railway Config as Code cutover: no service has
+  deployed since 28 Nov, and the live settings (`DOCKERFILE`, `/Dockerfile`, one replica, no config file path) are what
+  `.railway/railway.ts` describes.
+- **The keeper** (`services/keeper/src/scan.ts`). It lists only agreements created since the last one it saw, skips an
+  agreement seen `Settled`, `NoDeal` or `Cancelled` for an hour (spread from 45 to 75 minutes; from release 4 those
+  states are final, review_state_tests.rs, and the recheck covers releases 1 to 3), and stops a pass when the RPC is
+  busy, waiting `30`, `60`, then `120 s` instead of sending six attempts for each remaining agreement. A loop now reads
+  `1` list page and the `6` running agreements, about `13` calls instead of about `150`; with the shorter pass that is
+  under `1` a second instead of about `3`. Its heartbeat also beats when a pass stopped for a busy RPC (`busy: true`),
+  since the process is alive.
+- **Busy reads that read as answers** (app). `balances` turned a failed read into `0`: the first run's drip had minted
+  `100` tUSDC (the throwaway account holds `67` after funding) but the page showed `funded 2.35 NEAR · 0.00 tUSDC`, and
+  a failed read before a drip would have sent NEAR the account already held. A busy read now throws (`unlessBusy`,
+  `app/src/server/rpcerror.ts`), the drip answers `503` with nothing claimed, and a drip that landed returns
+  `balances: null` if only the read after it failed; `faucetGrants` follows the same rule. `POST /api/demo-agent` read
+  the agreement with `.catch(() => null)` and answered `404 no such agreement` to a busy read, so the room had no agent
+  key to install and asked the agent to pay only once per change of chain state: it now answers `503` with
+  `Retry-After`, and the room asks again for the key (`DemoPanel.tsx`) and for the agent's look (`RoomHeader.tsx`)
+  with the panel's back-off. `/app/try-it` asked the faucet once per page load, so a busy `503` left the page on
+  "start" for the rest of the run; it now asks again on its own with the same back-off, for up to 30 asks.
+- **Diagnosis next time.** `RpcUnavailableError` names each endpoint's last failure, not only the last one (`last
+  <host>: Unknown RPC error; before it <host>: HTTP 429 <body>; <host>: ...`), with every URL cut to its host.
+- **Not done.** A FastNEAR API key in `NEAR_RPC_URL` on the `accord`, `accord-keeper` and `accord-agent` services
+  (`https://test.rpc.fastnear.com?apiKey=<key>`; FastNEAR documents the key for higher limits,
+  https://builder-docs.fastnear.com/docs/rpc-api/api-key) would take the free per-IP limit out of the path; it is a
+  Railway variable and an account decision, not made here. Logs print only the host, never the key.

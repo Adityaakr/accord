@@ -17,7 +17,11 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const account = await sessionAccount();
   if (!account) return NextResponse.json({ account: null, ready: demoReady().faucet });
-  return NextResponse.json({ account, ready: demoReady().faucet, balances: await balances(account) });
+  try {
+    return NextResponse.json({ account, ready: demoReady().faucet, balances: await balances(account) });
+  } catch (e) {
+    return chainErrorResponse(e);
+  }
 }
 
 export async function POST(req: Request) {
