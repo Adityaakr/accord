@@ -20,6 +20,17 @@ export function chainError(e: unknown, status = 502): { status: number; body: { 
   return { status: own ?? status, body: { error: looksRaw(msg) ? "the chain returned an error; try again" : msg } };
 }
 
+/**
+ * A `.catch` for a read whose own error means something (an account that does not exist yet has 0): that error reads
+ * as `fallback`, but a busy RPC is thrown on, so "could not read" is never shown, or acted on, as that answer.
+ */
+export function unlessBusy<T>(fallback: T): (e: unknown) => T {
+  return (e) => {
+    if (isRpcBusy(e)) throw e;
+    return fallback;
+  };
+}
+
 /** `chainError` as a Response. */
 export function chainErrorResponse(e: unknown, status = 502): Response {
   const r = chainError(e, status);

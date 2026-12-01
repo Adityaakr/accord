@@ -1,10 +1,11 @@
 // The keeper (ARCHITECTURE.md section 10): liveness, not authority. Every method it calls is open to anyone, so if it
 // is down a party can call them from the app. It holds no secret that affects an outcome.
 
-import { Accord, KeySigner, type AgreementView, type AgreementClient, type TableQueue } from "@accord/sdk";
+import { Accord, KeySigner, isRpcBusy, type AgreementView, type AgreementClient, type TableQueue } from "@accord/sdk";
 import { beat } from "@accord/store";
 import { serviceConfig } from "../../agent/src/config.js";
 import { observeAgreement, observerFor, type AskObserver } from "./observe.js";
+import { AgreementScan } from "./scan.js";
 
 // The observer's slot windows are a minute long on demo timings; a 15 s loop asks each at least three times.
 const LOOP_MS = 15_000;
@@ -85,21 +86,44 @@ async function main() {
   console.log(cfg.observer
     ? `  observer  ${cfg.observer.kind === "local" ? cfg.observer.url : `${cfg.observer.api}/call/${cfg.observer.owner}/${cfg.observer.project}`}`
     : "  observer  polling off: set OUTLAYER_OWNER and OUTLAYER_PAYMENT_KEY (docs/build/BLOCKED.md, probe 0.3)");
+  // Ended agreements are skipped and the list is read incrementally (scan.ts); a busy RPC stops the pass early.
+  const scan = new AgreementScan({ loopMs: LOOP_MS });
+  let total = 0;
   for (;;) {
     const actions: string[] = [];
+    let busy = false, failed = false;
     try {
-      const records = await accord.listAgreements();
-      for (const r of records) {
+      const records = await scan.records((from, limit) => accord.listAgreements({ from, limit }));
+      total = records.length;
+      for (const r of scan.due(records)) {
         const deal = accord.agreement(r.account);
-        const a = await deal.get().catch(() => null);
-        if (!a || a.state === "Settled" || a.state === "NoDeal" || a.state === "Cancelled") continue;
-        await step(deal, a, ask, (s) => { actions.push(s); console.log(`  ${s}`); }).catch((e: Error) => console.log(`  ${r.account}: ${e.message}`));
+        let a: AgreementView;
+        try {
+          a = await deal.get();
+        } catch (e) {
+          if (isRpcBusy(e)) throw e;
+          console.log(`  ${r.account}: ${(e as Error).message}`);
+          continue;
+        }
+        if (scan.seen(r.account, a.state)) continue;
+        await step(deal, a, ask, (s) => { actions.push(s); console.log(`  ${s}`); }).catch((e: Error) => {
+          if (isRpcBusy(e)) throw e;
+          console.log(`  ${r.account}: ${e.message}`);
+        });
       }
-      await beat("keeper", { agreements: records.length, actions: actions.length });
     } catch (e) {
+      failed = true;
+      busy = isRpcBusy(e);
       console.error(`  keeper loop: ${(e as Error).message}`);
     }
-    await new Promise((r) => setTimeout(r, LOOP_MS));
+    const wait = scan.nextWait(busy);
+    if (busy) console.error(`  keeper loop: the NEAR RPC is busy; next pass in ${Math.round(wait / 1000)} s`);
+    // a pass that finished, or stopped because the RPC is busy (the process is alive; `busy` says why it did less)
+    if (!failed || busy) {
+      await beat("keeper", { agreements: total, ended: scan.skipped, actions: actions.length, ...(busy ? { busy: true } : {}) })
+        .catch((e: Error) => console.error(`  keeper heartbeat: ${e.message}`));
+    }
+    await new Promise((r) => setTimeout(r, wait));
   }
 }
 

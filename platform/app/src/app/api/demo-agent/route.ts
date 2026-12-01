@@ -12,7 +12,7 @@
 // else may make the agent act in someone's room.
 import { NextResponse } from "next/server";
 import { RETRY_AFTER_S, chainErrorResponse } from "@/server/rpcerror";
-import { AccordError, isRpcBusy } from "@accord/sdk";
+import { AccordError, isRpcBusy, type AgreementView } from "@accord/sdk";
 import { sameOriginJson } from "@/server/ratelimit";
 import { allowTick, spendAgentAction } from "@/server/agentlimit";
 import { demoAgent, demoAgentKey, demoConfig, demoReady, isDemoRoom } from "@/server/demo";
@@ -33,8 +33,15 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "not an agreement of this factory" }, { status: 400 });
   }
   if (action !== "key" && action !== "pay" && action !== "attack" && action !== "tick") return NextResponse.json({ error: "action is key, pay, attack or tick" }, { status: 400 });
-  const a = await accord().agreement(agreement).get().catch(() => null);
-  if (!a) return NextResponse.json({ error: "no such agreement" }, { status: 404 });
+  // A busy RPC is a 503 with Retry-After that the room retries, not "no such agreement": on 1 Dec 2026 a 404 here
+  // left the demo agent unstarted and unpaid until the room's state changed.
+  let a: AgreementView;
+  try {
+    a = await accord().agreement(agreement).get();
+  } catch (e) {
+    if (isRpcBusy(e)) return chainErrorResponse(e);
+    return NextResponse.json({ error: "no such agreement" }, { status: 404 });
+  }
   if (!isDemoRoom(a)) return NextResponse.json({ error: "the demo agent only runs in rooms opened against Accord's demo vendor" }, { status: 403 });
   const refused = agentGuard(action, await sessionAccount(), a.buyer);
   if (refused) return NextResponse.json({ error: refused.error, code: refused.code }, { status: refused.status });

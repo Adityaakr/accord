@@ -21,6 +21,7 @@ import { onVisibleInterval } from "@/components/visible";
 import { AccountId } from "@/components/account/AccountId";
 import { fundingGap, near2, usdc2 } from "@/lib/funding";
 import { useFinish } from "@/components/wallet/useFinish";
+import { POLL_MS as BUSY_BASE_MS, isBusyStatus, nextPollDelay } from "@/components/pollbackoff";
 import styles from "./tryit.module.css";
 
 interface Demo { vendor: string; authority: string; recipient: string; stranger: string; domain: string }
@@ -33,6 +34,8 @@ const ENDED = ["Cancelled", "NoDeal", "Settled"];
 const TITLE = "My first deal room";
 /** How often the page re-reads while it is visible; a hidden tab reads nothing. */
 const POLL_MS = 10_000;
+/** A busy faucet answer is asked again on its own, with a back-off up to 30 s, about 15 minutes at most. */
+const FAUCET_BUSY_TRIES = 30;
 
 type Status = "done" | "now" | "later";
 
@@ -77,6 +80,10 @@ export function TryIt({ network, explorer, deposit, demo, ready, perIp }: {
   const [msg, setMsg] = useState<{ step: number; ok: boolean; text: string; txs?: { label: string; hash: string }[] } | null>(null);
   // the faucet said no (a limit, or empty): step 2 offers the ways to see Accord work without test funds
   const [faucetRefused, setFaucetRefused] = useState(false);
+  // the faucet said the network is busy: it is asked again after a back-off (faucetRetry counts the asks)
+  const [faucetRetry, setFaucetRetry] = useState(0);
+  const faucetBusy = useRef({ tries: 0, delay: BUSY_BASE_MS, timer: undefined as ReturnType<typeof setTimeout> | undefined });
+  useEffect(() => () => clearTimeout(faucetBusy.current.timer), []);
   // Settlement: test USDC from our faucet by default; Circle's testnet USDC when the server offers it and the visitor
   // picks it. An existing room keeps the currency of the factory that created it.
   const currencies = cfg.currencies ?? [];
@@ -154,6 +161,19 @@ export function TryIt({ network, explorer, deposit, demo, ready, perIp }: {
         window.setTimeout(() => void load(), 6_000);
         return;
       }
+      // The network is busy (nothing was sent, or only part: the drip sends only what is still missing): ask again on
+      // its own after a back-off, so a visitor (or the hourly check) is not left on a button that waits for a click.
+      const fb = faucetBusy.current;
+      if (isBusyStatus(r.status) && (b as { busy?: boolean }).busy && fb.tries < FAUCET_BUSY_TRIES) {
+        fb.tries++;
+        const ra = r.headers.get("retry-after");
+        fb.delay = nextPollDelay(fb.delay, true, ra ? Number(ra) : null);
+        setMsg({ step: 2, ok: false, text: `${b.error ?? "The network is busy."} The faucet asks again in ${Math.round(fb.delay / 1000)} s.` });
+        clearTimeout(fb.timer);
+        fb.timer = setTimeout(() => setFaucetRetry((n) => n + 1), fb.delay);
+        return;
+      }
+      fb.tries = 0; fb.delay = BUSY_BASE_MS;
       if (!r.ok) {
         setMsg({ step: 2, ok: false, text: b.error ?? `The faucet could not send right now (${r.status}).` });
         // a limit (this account, this connection, today's budget) or an empty faucet: offer the no-funds paths
@@ -206,6 +226,13 @@ export function TryIt({ network, explorer, deposit, demo, ready, perIp }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [throwaway, bal, busy, room, funded, ready.faucet, checked, w.accountId, finishing]);
   useEffect(() => { if (!throwaway) auto.current = { faucet: false, create: false }; }, [throwaway]);
+  // the faucet's ask again after a busy answer, unless the account got funded, a room opened or the visit is ending
+  useEffect(() => {
+    if (faucetRetry === 0 || !w.accountId || funded || room || busy !== null || finishing) return;
+    void faucet();
+    // faucet reads the latest state when it runs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [faucetRetry]);
 
   const s1: Status = w.accountId ? "done" : "now";
   const s2: Status = !w.accountId ? "later" : funded || room ? "done" : "now";

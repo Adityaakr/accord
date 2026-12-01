@@ -2,7 +2,7 @@
 // demo panel backs off from 8 s to at most 30 s while it lasts; the throwaway signer re-posts a delegate on a 503.
 import { describe, expect, it } from "vitest";
 import { RpcUnavailableError } from "@accord/sdk";
-import { chainError, looksRaw, RPC_BUSY_TEXT } from "../src/server/rpcerror";
+import { chainError, looksRaw, RPC_BUSY_TEXT, unlessBusy } from "../src/server/rpcerror";
 import { MAX_MS, MAX_RETRY_AFTER_MS, POLL_MS, nextPollDelay } from "../src/components/pollbackoff";
 import { postRelay } from "../src/components/wallet/throwaway";
 
@@ -29,6 +29,18 @@ describe("chainError", () => {
     expect(looksRaw(raw)).toBe(true);
     expect(chainError(new Error(raw)).body.error).not.toContain("jsonrpc");
     expect(looksRaw("ERR_PAYEE_MISMATCH")).toBe(false);
+  });
+});
+
+describe("unlessBusy", () => {
+  it("reads a node's own error as the fallback, and throws a busy RPC on instead of showing it as 0", async () => {
+    // an account that does not exist yet: the node's answer, so it has 0
+    const missing = Object.assign(new Error("Account x.testnet does not exist while viewing"), { type: "AccountDoesNotExist" });
+    await expect(Promise.reject(missing).catch(unlessBusy("0"))).resolves.toBe("0");
+    // every endpoint rate limited (1 Dec 2026: a faucet drip that landed read back as 0.00 tUSDC)
+    const busy = rateLimited();
+    await expect(Promise.reject(busy).catch(unlessBusy("0"))).rejects.toBe(busy);
+    expect(chainError(busy).status).toBe(503);
   });
 });
 

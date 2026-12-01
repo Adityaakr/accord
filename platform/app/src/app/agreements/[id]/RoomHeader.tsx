@@ -17,6 +17,7 @@ import { AgentWork, WorkToggle, useTranscript } from "./AgentWork";
 import { useRoomActivity } from "./useRoomActivity";
 import styles from "./header.module.css";
 import { TxLink } from "@/components/TxLink";
+import { POLL_MS, isBusyStatus, nextPollDelay } from "@/components/pollbackoff";
 
 export interface HeaderProps {
   room: string;
@@ -64,23 +65,46 @@ export function RoomHeader({ room, buyer, step, terminal, agentKey, revokedKeys,
   const org = useOrg();
   const asked = useRef<string | null>(null);
   const [needsConfirm, setNeedsConfirm] = useState(false);
-  const tick = useCallback(async () => {
+  /** Asks the agent to look; returns how long to wait before asking again when the network was busy, else null. */
+  const tickDelay = useRef(POLL_MS);
+  const tick = useCallback(async (): Promise<number | null> => {
     const ask = () => fetch("/api/demo-agent", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ agreement: room, action: "tick" }) });
     let r = await ask();
     if (r.status === 401) {
-      if (w.method !== "throwaway") { setNeedsConfirm(true); return; }
-      if (!(await org.confirm())) return;
+      if (w.method !== "throwaway") { setNeedsConfirm(true); return null; }
+      if (!(await org.confirm())) return null;
       r = await ask();
     }
     setNeedsConfirm(false);
+    if (isBusyStatus(r.status)) {
+      const ra = r.headers.get("retry-after");
+      tickDelay.current = nextPollDelay(tickDelay.current, true, ra ? Number(ra) : null);
+      return tickDelay.current;
+    }
+    tickDelay.current = POLL_MS;
     const b = r.ok ? ((await r.json()) as { paid?: boolean }) : null;
     if (b?.paid) refreshSoon();
+    return null;
   }, [room, w.method, org, refreshSoon]);
+  // A busy answer is asked again after a back-off rather than at the next change of chain state, which may be minutes
+  // away (1 Dec 2026: the due item went unpaid while the RPC was busy).
+  const [tickRetry, setTickRetry] = useState(0);
+  const inFlight = useRef(false);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(retryTimer.current), []);
   useEffect(() => {
-    if (!demoRoom || !isBuyer || status !== "active" || !dueNow || asked.current === version) return;
+    if (!demoRoom || !isBuyer || status !== "active" || !dueNow || inFlight.current || asked.current === version) return;
     asked.current = version;
-    void tick().catch(() => undefined);
-  }, [demoRoom, isBuyer, status, dueNow, version, tick]);
+    inFlight.current = true;
+    clearTimeout(retryTimer.current);
+    const again = (wait: number) => {
+      retryTimer.current = setTimeout(() => { asked.current = null; setTickRetry((n) => n + 1); }, wait);
+    };
+    void tick()
+      .then((wait) => { if (wait !== null) again(wait); })
+      .catch(() => again(tickDelay.current))
+      .finally(() => { inFlight.current = false; setTickRetry((n) => n + 1); });
+  }, [demoRoom, isBuyer, status, dueNow, version, tick, tickRetry]);
 
   return (
     <div className={styles.header}>

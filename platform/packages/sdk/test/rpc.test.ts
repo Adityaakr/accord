@@ -131,8 +131,25 @@ describe("RotatingRpcProvider", () => {
     expect(e.rateLimited).toBe(true);
     expect(e.attempts).toBe(6);
     expect(e.message).toMatch(/NEAR RPC unavailable: 6 attempt\(s\) across 3 endpoint\(s\) failed for block; last http:\/\/127\.0\.0\.1:\d+: Internal server error/);
+    // each other endpoint's own failure follows, in configured order: the dead port's fetch error, the rate limit
+    // with its status and body
+    expect(e.message).toContain(`; before it ${dead}: fetch failed; ${a.url}: HTTP 429 {"error":{"code":-429,"message":"Rate limits exceeded"}}`);
     expect(isRpcBusy(e)).toBe(true);
     expect(a.calls.length).toBe(2);
+  });
+
+  it("names a gateway's JSON-RPC refusal that is not a node's error, and never an API key in a URL", async () => {
+    // a body with a JSON-RPC error and no nearcore shape: near-api-js reads it as "Unknown RPC error"
+    const gw = await mock((req, res) => json(res, 200, { jsonrpc: "2.0", id: req.id, error: { code: -32000, message: "limit reached" } }));
+    const limited = await mock((_, res) => json(res, 429, { error: { code: -429, message: "Rate limits exceeded" } }));
+    const keyed = `${limited.url}/?apiKey=secret-key`;
+    const err = await rpcRequest([keyed, gw.url], "query", { request_type: "view_account", finality: "final", account_id: "x.testnet" }, { ...fast, rounds: 1 })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RpcUnavailableError);
+    const msg = (err as Error).message;
+    expect(msg).toMatch(/failed for query; last http:\/\/127\.0\.0\.1:\d+: Unknown RPC error; before it http:\/\/127\.0\.0\.1:\d+: HTTP 429 /);
+    expect(msg).not.toContain("secret-key");
+    expect((err as RpcUnavailableError).rateLimited).toBe(true);
   });
 
   it("prefers an endpoint that is not cooling down after a rate limit", async () => {

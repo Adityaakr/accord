@@ -13,6 +13,7 @@ import {
   KeySigner, demoDelivery, demoDeliveryPath, type AgreementClient, type AgreementView, type ItemView, type Mandate, type RecipientVersion,
 } from "@accord/sdk";
 import { accord, config } from "./accord";
+import { unlessBusy } from "./rpcerror";
 
 const YOCTO = 10n ** 24n;
 import { FAUCET_NEAR_TARGET, faucetEmpty, isFaucetEmptyError } from "./faucetgrant";
@@ -124,12 +125,18 @@ function faucetAccount(): Account {
 
 export interface Balances { near: string; tusdc: string }
 
+/**
+ * The account's NEAR and test USDC as the chain says them. A fresh account that does not exist yet has 0 of each; a
+ * read that could not be made (every endpoint busy) throws, because a 0 there would show a visitor funds they have
+ * not lost and make the faucet send what the account already holds (1 Dec 2026: `funded 2.35 NEAR · 0.00 tUSDC`
+ * after a mint that had landed).
+ */
 export async function balances(account: string): Promise<Balances> {
   const a = accord();
   const { token } = await a.config();
   const [info, ft] = await Promise.all([
-    a.chain.account(account).catch(() => null),
-    a.chain.view<string>(token, "ft_balance_of", { account_id: account }).catch(() => "0"),
+    a.chain.account(account).catch(unlessBusy(null)),
+    a.chain.view<string>(token, "ft_balance_of", { account_id: account }).catch(unlessBusy("0")),
   ]);
   // viewAccount returns the amount as a bigint in near-api-js 7
   return { near: String(info?.amount ?? "0"), tusdc: String(ft ?? "0") };
@@ -155,8 +162,9 @@ export async function faucetGrants(grants: { account: string; yocto: bigint }[])
   if (BigInt(String(own.amount ?? "0")) < need + DRIP_GAS_RESERVE * BigInt(grants.length)) throw faucetEmpty();
   const hashes: string[] = [];
   for (const g of grants) {
-    // an account that already holds its grant (an earlier, interrupted send) is not funded twice
-    const have = await accord().chain.account(g.account).then((a) => BigInt(String(a.amount ?? "0")), () => 0n);
+    // an account that already holds its grant (an earlier, interrupted send) is not funded twice; one that does not
+    // exist yet holds 0, and a busy read stops here rather than counting as 0
+    const have = await accord().chain.account(g.account).then((a) => BigInt(String(a.amount ?? "0")), unlessBusy(0n));
     if (have >= g.yocto) continue;
     const r = await f.signAndSendTransaction({ receiverId: g.account, actions: [actions.transfer(g.yocto)], waitUntil: "FINAL" });
     hashes.push((r as { transaction: { hash: string } }).transaction.hash);
@@ -164,7 +172,11 @@ export async function faucetGrants(grants: { account: string; yocto: bigint }[])
   return hashes;
 }
 
-export interface FaucetResult { sent: { near: string | null; tusdc: string | null }; txs: { label: string; hash: string }[]; balances: Balances }
+/** `balances` is null when the reads after the drip found the network busy: what was sent is still in `sent` and `txs`. */
+export interface FaucetResult { sent: { near: string | null; tusdc: string | null }; txs: { label: string; hash: string }[]; balances: Balances | null }
+
+/** The balances after a drip, or null when they could not be read: the drip itself has landed either way. */
+const balancesAfter = (account: string): Promise<Balances | null> => balances(account).catch(() => null);
 
 /** Leaves room for the transfer's own gas when checking the faucet's balance. */
 const DRIP_GAS_RESERVE = 10n ** 22n;
@@ -191,7 +203,7 @@ export async function drip(account: string, opts: { nearOnly?: boolean } = {}): 
     }
     near = needNear.toString();
   }
-  if (opts.nearOnly) return { sent: { near, tusdc }, txs, balances: await balances(account) };
+  if (opts.nearOnly) return { sent: { near, tusdc }, txs, balances: await balancesAfter(account) };
   const needUsdc = FAUCET_TUSDC - BigInt(before.tusdc);
   if (needUsdc > 0n) {
     const r = await f.signAndSendTransaction({
@@ -202,7 +214,7 @@ export async function drip(account: string, opts: { nearOnly?: boolean } = {}): 
     txs.push({ label: "test USDC", hash: (r as { transaction: { hash: string } }).transaction.hash });
     tusdc = needUsdc.toString();
   }
-  return { sent: { near, tusdc }, txs, balances: await balances(account) };
+  return { sent: { near, tusdc }, txs, balances: await balancesAfter(account) };
 }
 
 // ---- the demo counterparty ------------------------------------------------------------------------------------
