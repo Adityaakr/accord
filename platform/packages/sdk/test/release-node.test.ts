@@ -66,6 +66,25 @@ describe("a worker build de-listed after the run", () => {
     expect(r).toMatchObject({ status: "fail", detail: expect.stringContaining("failed: identity") });
     expect(r.detail).toContain("output (hash differs)");
   });
+  // `outlayer-verify job 28492 --network testnet --json` on 13 Dec 2026 (a6's Sealed Table pubkey run), when the
+  // archival RPC answered 429 and the tool fell back to OutLayer's API copy: no `input` or `output` layer at all.
+  const noPayloads: VerifyJson = { authenticity: delisted.authenticity, identity: delisted.identity, binding: { verdict: "pass", detail: "report_data commits to exactly these task fields" }, measurements: delisted.measurements };
+  it("is not checked, and says so, when OutLayer no longer returns an old run's input and output", async () => {
+    expect(delistedOnly(noPayloads)).toBe(true);
+    const r = await releaseProof({ bin: "x", fetchRecord: async () => record, run: exit1(noPayloads) })(job);
+    expect(r.status).toBe("not_checked");
+    expect(r.detail).toContain("worker build no longer approved; quote valid");
+    expect(r.detail).toContain("quote and binding pass; input and output not returned by OutLayer for this run, so not checked");
+    expect(r.detail).not.toContain("input and output pass");
+    const onlyOutput = { ...noPayloads, input: { verdict: "pass" } };
+    expect((await releaseProof({ bin: "x", fetchRecord: async () => record, run: exit1(onlyOutput) })(job)).detail).toContain("quote, binding and input pass; output not returned");
+  });
+  it("still fails when a returned payload layer failed or was unproven", async () => {
+    expect(delistedOnly({ ...noPayloads, input: { verdict: "fail", reason: "hash differs" } })).toBe(false);
+    expect(delistedOnly({ ...noPayloads, output: { verdict: "unproven" } })).toBe(false);
+    expect(delistedOnly({ ...noPayloads, authenticity: undefined })).toBe(false);
+    expect(delistedOnly({ ...noPayloads, binding: undefined })).toBe(false);
+  });
   it("still fails when identity failed for another reason", async () => {
     const p = releaseProof({ bin: "x", fetchRecord: async () => record, run: exit1({ ...delisted, identity: { verdict: "fail", reason: "MRTD does not match" } }) });
     expect((await p(job)).status).toBe("fail");

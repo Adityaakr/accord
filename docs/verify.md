@@ -29,6 +29,13 @@ verify: 7 checks ok
 
 Since 22 Nov 2026 the `release` line reads as below and the last line is `verify: 6 checks ok · 1 not checked` (exit `0`). OutLayer took the worker build that ran a6's three key runs off the approved list on `worker.outlayer.testnet`, so `outlayer-verify` fails their identity layer while the Intel quote, the binding, the input and the output still verify. When identity failed only on that list and every other layer passed, the check is `not checked`, never `ok`; any other failed layer is `failed`. It does not read the approved list at the run's block.
 
+Since 13 Dec 2026 the line can also read as below. When `outlayer-verify` cannot read a run's input and output on chain (FastNEAR's archival RPC answers `429` to bursts) it falls back to OutLayer's API copy of the run, and for a6's runs that copy no longer carries the input and output, so the tool returns no `input` or `output` layer at all. Before this change the check read those absent layers as failed and printed `verify: 6 checks ok · 1 failed` (exit `1`); it now says which layers were not returned and stays `not checked`. An absent layer is never counted as passed: only the quote and the binding were compared.
+
+```
+  release   sealed-table run 13682 = task 28492 · wasm 7c832ce9… · worker build no longer approved; quote valid (identity failed only on OutLayer's current approved list; quote and binding pass; input and output not returned by OutLayer for this run, so not checked) · … · not checked
+verify: 6 checks ok · 1 not checked
+```
+
 ```
   release   sealed-table run 13682 = task 28492 · wasm 7c832ce9… · worker build no longer approved; quote valid (identity failed only on OutLayer's current approved list; quote, binding, input and output pass) · payee run 13672 = task 28478 · wasm 24071443… · worker build no longer approved; quote valid (identity failed only on OutLayer's current approved list; quote, binding, input and output pass) · observer run 13683 = task 28493 · wasm 8240179a… · worker build no longer approved; quote valid (identity failed only on OutLayer's current approved list; quote, binding, input and output pass) · not checked
 verify: 6 checks ok · 1 not checked

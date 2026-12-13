@@ -13,6 +13,12 @@
 // it is now, so a run that was approved when it ran fails its identity layer once the operator moves to a new worker
 // image, while the Intel quote, the binding, the input and the output still verify. That alone is `not checked`, never
 // `fail`. Any other failed layer fails the check.
+//
+// Old runs whose payloads OutLayer no longer returns (13 Dec 2026): when `outlayer-verify` cannot read a run's input
+// and output on chain (the archival RPC rate-limits it) it falls back to OutLayer's API copy, which for runs of
+// releases 3 to 6 now carries no payloads, so its JSON has no `input` or `output` layer at all. A layer that is
+// absent was not checked: the detail says which were not returned, and the verdict stays `not checked`. It is never
+// read as a pass, and never as a failure either, since nothing was compared.
 
 import { spawn } from "node:child_process";
 import { fetchAttestationRecord, lookupReleaseRecord, recordOnlyDetail, type AttestationRecord } from "./release.js";
@@ -65,8 +71,25 @@ function failedLayers(v: VerifyJson): string {
 export function delistedOnly(v: VerifyJson): boolean {
   return v.identity?.verdict === "fail"
     && /not in the approved list/i.test(v.identity.reason ?? "")
-    && LAYERS.every((l) => l === "identity" || v[l]?.verdict === "pass")
+    && v.authenticity?.verdict === "pass" && v.binding?.verdict === "pass"
+    // input and output: passed, or not returned at all (OutLayer's copy of an old run), never failed or unproven
+    && PAYLOAD_LAYERS.every((l) => v[l] === undefined || v[l] === null || v[l]?.verdict === "pass")
     && !!v.measurements && Object.keys(v.measurements).length > 0;
+}
+
+const PAYLOAD_LAYERS = ["input", "output"] as const;
+
+/** The payload layers `outlayer-verify` did not return, e.g. `["input", "output"]` for an old run's API copy. */
+export function missingLayers(v: VerifyJson): string[] {
+  return PAYLOAD_LAYERS.filter((l) => v[l] === undefined || v[l] === null);
+}
+
+/** What a de-listed run's detail says was proven: only the layers that were returned and passed. */
+function delistedDetail(v: VerifyJson): string {
+  const missing = missingLayers(v);
+  if (!missing.length) return "worker build no longer approved; quote valid (identity failed only on OutLayer's current approved list; quote, binding, input and output pass)";
+  const passed = ["quote", "binding", ...PAYLOAD_LAYERS.filter((l) => !missing.includes(l))];
+  return `worker build no longer approved; quote valid (identity failed only on OutLayer's current approved list; ${passed.join(", ").replace(/, ([^,]*)$/, " and $1")} pass; ${missing.join(" and ")} not returned by OutLayer for this run, so not checked)`;
 }
 
 /** The release proof for one job; pure over `fetchRecord` and `run` so it is tested without the tool. */
@@ -93,7 +116,7 @@ export function releaseProof(d: ReleaseProofDeps): ReleaseProof {
       return {
         status: "not_checked",
         settled: true,
-        detail: `= task ${rec.task_id} · wasm ${j.wasmHash.slice(0, 8)}… · worker build no longer approved; quote valid (identity failed only on OutLayer's current approved list; quote, binding, input and output pass)`,
+        detail: `= task ${rec.task_id} · wasm ${j.wasmHash.slice(0, 8)}… · ${delistedDetail(json)}`,
       };
     }
     if (r.code === 1) return { status: "fail", detail: `= task ${rec.task_id} · outlayer-verify: a layer failed${said ? ` (${said})` : ""}` };
