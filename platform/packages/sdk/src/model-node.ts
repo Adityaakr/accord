@@ -8,15 +8,21 @@
 //   `MRCONFIGID` is the hash of the reported `app_compose`, and the event log replays to RTMR3;
 //   every model instance: its GPU evidence carries the nonce and NVIDIA's attestation service (NRAS) accepts it.
 //
-// What this does not do: NRAS's verdict is read from the token it returns over TLS, and that token's signature is not
-// checked here; and the report is the model as served now, so the run is tied to it by its signing key (`verify`
-// compares the keys that signed the run's responses, from the signed outcome, with the keys verified here).
+// NRAS's verdict is a JWT: its ES384 signature is checked against the keys NVIDIA publishes for it (NRAS_JWKS, by the
+// token's `kid`), so the verdict is NVIDIA's signed statement and not only what the TLS connection said.
+//
+// What this does not do: the report is the model as served now, so the run is tied to it by its signing key (`verify`
+// recovers the keys that signed the run's responses, from the signed outcome, and compares them with the keys
+// verified here); and the published keys' x5c chain is not walked to NVIDIA's root (they are read over TLS from
+// nvidia.com).
 
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey, verify as verifySignature, type JsonWebKey } from "node:crypto";
 import { getCollateralAndVerify } from "@phala/dcap-qvl";
 import type { ModelProof, ModelProofResult } from "./verify.js";
 
 const NRAS = "https://nras.attestation.nvidia.com/v3/attest/gpu";
+/** The keys NRAS signs its tokens with (ES384, rotated often: looked up by the token's `kid`). */
+export const NRAS_JWKS = "https://nras.attestation.nvidia.com/.well-known/jwks.json";
 /** TCB statuses accepted (the verification policy, as in scripts/probe-ai). Anything else fails the instance. */
 const ACCEPTED_TCB = ["UpToDate", "SWHardeningNeeded"];
 
@@ -74,17 +80,69 @@ export async function checkInstance(label: string, report: Json, nonce: string, 
         out.gpu = "failed"; failures.push("GPU evidence nonce differs");
       } else {
         const res = await fetchFn(NRAS, { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-        const first = ((await res.json()) as unknown[])[0] as [string, string] | undefined;
-        const jwt = first && first[0] === "JWT" ? first[1] : undefined;
-        const claims = jwt ? (JSON.parse(Buffer.from(jwt.split(".")[1]!, "base64url").toString("utf8")) as Json) : {};
-        out.gpu = claims["x-nvidia-overall-att-result"] === true ? "ok" : "failed";
-        if (out.gpu === "failed") failures.push(`NRAS did not accept the GPU evidence (HTTP ${res.status})`);
+        const verdict = await nrasVerdict((await res.json()) as unknown, fetchFn);
+        out.gpu = verdict.accepted ? "ok" : "failed";
+        if (!verdict.accepted) failures.push(verdict.why ?? `NRAS did not accept the GPU evidence (HTTP ${res.status})`);
       }
     } catch (e) {
       out.gpu = "failed"; failures.push(`NRAS error: ${(e as Error).message}`);
     }
   }
   return out;
+}
+
+type Jwks = { keys: (JsonWebKey & { kid?: string })[] };
+const jwksCache = new Map<string, { at: number; keys: Promise<Jwks> }>();
+
+async function nrasKeys(fetchFn: typeof fetch, url: string, fresh: boolean): Promise<Jwks> {
+  const hit = jwksCache.get(url);
+  if (hit && !fresh && Date.now() - hit.at < 3600_000) return hit.keys;
+  const keys = fetchFn(url, { headers: { Accept: "application/json" } }).then(async (r) => {
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return (await r.json()) as Jwks;
+  });
+  jwksCache.set(url, { at: Date.now(), keys });
+  keys.catch(() => jwksCache.delete(url));
+  return keys;
+}
+
+/** A JWT's claims when its ES384 signature verifies with the published key its `kid` names; why not otherwise. */
+export async function verifyNrasJwt(jwt: string, fetchFn: typeof fetch = fetch, jwksUrl = NRAS_JWKS): Promise<{ ok: true; claims: Json } | { ok: false; why: string; unreachable?: boolean }> {
+  const [h, p, sig] = jwt.split(".");
+  if (!h || !p || !sig) return { ok: false, why: "NRAS token is not a JWT" };
+  let header: Json, claims: Json;
+  try {
+    header = JSON.parse(Buffer.from(h, "base64url").toString("utf8")) as Json;
+    claims = JSON.parse(Buffer.from(p, "base64url").toString("utf8")) as Json;
+  } catch {
+    return { ok: false, why: "NRAS token does not parse" };
+  }
+  if (header.alg !== "ES384") return { ok: false, why: `NRAS token algorithm ${String(header.alg)}, not ES384` };
+  let jwk: (JsonWebKey & { kid?: string }) | undefined;
+  try {
+    jwk = (await nrasKeys(fetchFn, jwksUrl, false)).keys.find((k) => k.kid === header.kid)
+      ?? (await nrasKeys(fetchFn, jwksUrl, true)).keys.find((k) => k.kid === header.kid);
+  } catch (e) {
+    return { ok: false, unreachable: true, why: `NRAS keys error: ${(e as Error).message}` };
+  }
+  if (!jwk) return { ok: false, why: `NRAS token key ${String(header.kid)} is not one NVIDIA publishes` };
+  try {
+    const key = createPublicKey({ key: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y }, format: "jwk" });
+    const good = verifySignature("sha384", Buffer.from(`${h}.${p}`), { key, dsaEncoding: "ieee-p1363" }, Buffer.from(sig, "base64url"));
+    return good ? { ok: true, claims } : { ok: false, why: "NRAS token signature does not verify with NVIDIA's published key" };
+  } catch (e) {
+    return { ok: false, why: `NRAS token signature unreadable: ${(e as Error).message}` };
+  }
+}
+
+/** NRAS's answer (`[["JWT", <overall token>], {...per GPU}]`): accepted only on a signed token whose overall result is true. */
+export async function nrasVerdict(body: unknown, fetchFn: typeof fetch = fetch, jwksUrl = NRAS_JWKS): Promise<{ accepted: boolean; why?: string }> {
+  const first = Array.isArray(body) ? (body[0] as [string, string] | undefined) : undefined;
+  const jwt = Array.isArray(first) && first[0] === "JWT" ? first[1] : undefined;
+  if (!jwt) return { accepted: false, why: "NRAS returned no token" };
+  const v = await verifyNrasJwt(jwt, fetchFn, jwksUrl);
+  if (!v.ok) return { accepted: false, why: v.why };
+  return v.claims["x-nvidia-overall-att-result"] === true ? { accepted: true } : { accepted: false, why: "NRAS did not accept the GPU evidence (signed token)" };
 }
 
 /** The verdict over the checked instances; pure, so it is tested without Intel or NVIDIA. */
@@ -103,7 +161,7 @@ export function judgeInstances(gateway: InstanceCheck, models: InstanceCheck[]):
   const signers = [...new Set(models.map((c) => c.signingAddress))];
   return {
     status: "ok", signers,
-    detail: `TDX quote verified for the gateway and ${models.length} model instance${models.length === 1 ? "" : "s"} (Intel collateral, TCB ${tcb}, not debug, signer and nonce bound, compose and RTMR3 match) · GPU evidence accepted by NVIDIA NRAS for ${models.length === 1 ? "it" : "each"}`,
+    detail: `TDX quote verified for the gateway and ${models.length} model instance${models.length === 1 ? "" : "s"} (Intel collateral, TCB ${tcb}, not debug, signer and nonce bound, compose and RTMR3 match) · GPU evidence accepted by NVIDIA NRAS for ${models.length === 1 ? "it" : "each"} (token signature checked)`,
   };
 }
 

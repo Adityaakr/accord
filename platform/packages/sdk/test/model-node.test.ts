@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { judgeInstances, type InstanceCheck } from "../src/model-node.js";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { judgeInstances, nrasVerdict, verifyNrasJwt, type InstanceCheck } from "../src/model-node.js";
 
 const inst = (label: string, o: Partial<InstanceCheck> = {}): InstanceCheck =>
   ({ label, signingAddress: "0xaa", tdx: true, tcb: "UpToDate", gpu: label === "gateway" ? "absent" : "ok", failures: [], ...o });
@@ -29,5 +30,32 @@ describe("judgeInstances", () => {
   });
   it("is not checked when the report lists no model instance", () => {
     expect(judgeInstances(inst("gateway"), []).status).toBe("not_checked");
+  });
+});
+
+describe("NRAS token signature", () => {
+  const pair = generateKeyPairSync("ec", { namedCurve: "P-384" });
+  const jwk = { ...pair.publicKey.export({ format: "jwk" }), kid: "nv-test-1" };
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const token = (claims: object, kid = "nv-test-1", key = pair.privateKey) => {
+    const head = `${b64({ alg: "ES384", kid })}.${b64(claims)}`;
+    return `${head}.${sign("sha384", Buffer.from(head), { key, dsaEncoding: "ieee-p1363" }).toString("base64url")}`;
+  };
+  const jwks = (async () => new Response(JSON.stringify({ keys: [jwk] }))) as unknown as typeof fetch;
+  const url = (n: number) => `https://jwks.test/${n}`;
+
+  it("accepts a token signed by a published key whose overall result is true", async () => {
+    expect(await nrasVerdict([["JWT", token({ "x-nvidia-overall-att-result": true })]], jwks, url(1))).toEqual({ accepted: true });
+  });
+  it("refuses a forged, unknown-key or negative token, and says when the keys cannot be read", async () => {
+    const other = generateKeyPairSync("ec", { namedCurve: "P-384" }).privateKey;
+    expect((await nrasVerdict([["JWT", token({ "x-nvidia-overall-att-result": true }, "nv-test-1", other)]], jwks, url(2))).why).toMatch(/does not verify/);
+    expect((await nrasVerdict([["JWT", token({ "x-nvidia-overall-att-result": true }, "nv-gone")]], jwks, url(3))).why).toMatch(/not one NVIDIA publishes/);
+    expect((await nrasVerdict([["JWT", token({ "x-nvidia-overall-att-result": false })]], jwks, url(4))).accepted).toBe(false);
+    const forged = token({ "x-nvidia-overall-att-result": false }).split(".");
+    forged[1] = b64({ "x-nvidia-overall-att-result": true });
+    expect((await nrasVerdict([["JWT", forged.join(".")]], jwks, url(5))).why).toMatch(/does not verify/);
+    const down = (async () => { throw new Error("fetch failed"); }) as unknown as typeof fetch;
+    expect((await verifyNrasJwt(token({}), down, url(6)))).toMatchObject({ ok: false, unreachable: true, why: expect.stringMatching(/^NRAS keys error:/) });
   });
 });
