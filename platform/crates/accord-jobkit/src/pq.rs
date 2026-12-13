@@ -234,12 +234,21 @@ mod tests {
             "output": out,
             "pq_key_output": pq_key_output("payee", &ed, &pq),
         });
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/jobs/pq/vector.json");
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/jobs/pq/vector.json"
+        );
         let text = serde_json::to_string_pretty(&vector).unwrap() + "\n";
         if std::env::var("ACCORD_WRITE_PQ_VECTOR").is_ok() {
             std::fs::create_dir_all(std::path::Path::new(path).parent().unwrap()).unwrap();
             std::fs::write(path, &text).unwrap();
         }
-        assert_eq!(std::fs::read_to_string(path).expect("run with ACCORD_WRITE_PQ_VECTOR=1"), text);
+        // compared as JSON values: key order follows serde_json's `preserve_order`, which another workspace crate
+        // turns on, so the text differs between `cargo test -p accord-jobkit` and `cargo test --workspace`
+        let kept: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(path).expect("run with ACCORD_WRITE_PQ_VECTOR=1"),
+        )
+        .unwrap();
+        assert_eq!(kept, vector);
     }
 }
