@@ -3,7 +3,7 @@
 
 import { FUNDING_SOURCES, NotAnAgreementError, fundingQuotes, guardedPay, isFundingSource, type FundingQuote, type FundingSource, pluralCount, sha256Hex, type AgreementClient, type CreateArgs, type Kind, type Mandate, type Params,
   type PreflightResult, type TxResult, type VerifyReport, formatVerdict, receiptFile, receiptsIn, verifyReceipt,
-  type ReceiptBuilder, type LogCheckpoint, type LogEntry, verifyChain, BLACKBOX_SCHEMA, formatRecording, verifyRecording, readNotaryFor, parseNotaryPair, withCheckpoints,
+  type ReceiptBuilder, type LogCheckpoint, type LogEntry, verifyChain, BLACKBOX_SCHEMA, activityEvents, formatRecording, verifyRecording, readNotaryFor, parseNotaryPair, withCheckpoints,
   isRecording, type BlackboxOptions, type LogSegment, type Recording } from "@accord/sdk";
 import { tender } from "./tender.js";
 import { flagBool, flagInt, flagString, flagStrings, requireFlag, toInt, type ParsedArgs } from "./args.js";
@@ -662,13 +662,8 @@ async function chainEvents(ctx: Ctx, id: string): Promise<Pick<BlackboxOptions, 
   try {
     if (!ctx.deps.fetchJson) return { eventsUnread: "reading the app is not available here" };
     const { status, body } = await ctx.deps.fetchJson(url);
-    const b = body as { entries?: unknown; complete?: unknown; error?: string } | null;
-    if (status !== 200) return { eventsUnread: `${url} answered ${status}${b?.error ? `: ${b.error}` : ""}` };
-    if (!Array.isArray(b?.entries)) return { eventsUnread: `${url} did not list the agreement's events` };
-    if (b.complete !== true) return { eventsUnread: `${url} could not read every transaction of the agreement` };
-    const list = b.entries as { tx?: unknown; event?: unknown }[];
-    if (!list.every((e) => typeof e?.tx === "string" && typeof e?.event === "string")) return { eventsUnread: `${url} did not name each event's transaction and event` };
-    return { events: list.map((e) => ({ tx: e.tx as string, event: e.event as string })) };
+    const a = activityEvents(status, body);
+    return "eventsUnread" in a ? { eventsUnread: `${url}: ${a.eventsUnread}` } : a;
   } catch (e) {
     return { eventsUnread: `${url} could not be read: ${(e as Error).message}` };
   }

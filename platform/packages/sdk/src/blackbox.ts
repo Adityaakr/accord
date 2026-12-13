@@ -118,23 +118,61 @@ export interface BlackboxOptions extends VerifyReceiptOptions {
   eventsUnread?: string;
 }
 
-export interface ChainEvent { tx: string; event: string }
+/** An on-chain Accord event: its transaction, its name and, when known, where it was logged (`<receipt id>:<log index>`). */
+export interface ChainEvent { tx: string; event: string; emitted?: string }
 export interface Completeness { status: BlackboxStatus; detail: string; missing: ChainEvent[] }
 
-/** Whether the file holds a receipt for every event the agreement emitted on chain (by transaction and event). */
+/** The most transactions the app's activity route lists for an agreement: a list this long may be cut short. */
+export const ACTIVITY_TX_LIMIT = 200;
+
+/** The agreement's events from the app's `GET /api/agreements/<agreement>/activity` answer, or why they cannot be
+ *  taken as the agreement's whole history. */
+export function activityEvents(status: number, body: unknown): { events: ChainEvent[] } | { eventsUnread: string } {
+  const b = (isObj(body) ? body : {}) as { entries?: unknown; complete?: unknown; error?: unknown };
+  if (status !== 200) return { eventsUnread: `the app answered ${status || "nothing"}${typeof b.error === "string" && b.error ? `: ${b.error}` : ""}` };
+  if (!Array.isArray(b.entries)) return { eventsUnread: "the app did not list the agreement's events" };
+  if (b.complete !== true) return { eventsUnread: "the app could not read every transaction of the agreement" };
+  const list = b.entries as { tx?: unknown; event?: unknown; key?: unknown }[];
+  if (!list.every((e) => isObj(e) && typeof e.tx === "string" && typeof e.event === "string")) return { eventsUnread: "the app's event list does not name each event's transaction and event" };
+  const txs = new Set(list.map((e) => e.tx as string)).size;
+  if (txs >= ACTIVITY_TX_LIMIT) return { eventsUnread: `the app lists at most ${ACTIVITY_TX_LIMIT} transactions and this agreement has ${txs}, so the list may be cut short` };
+  return {
+    events: list.map((e) => {
+      const tx = e.tx as string;
+      const at = typeof e.key === "string" && e.key.startsWith(`${tx}:`) ? e.key.slice(tx.length + 1) : "";
+      return at ? { tx, event: e.event as string, emitted: at } : { tx, event: e.event as string };
+    }),
+  };
+}
+
+const eventKey = (tx: string | null, event: string, emitted?: string) => `${tx} ${event}${emitted ? ` ${emitted}` : ""}`;
+function emittedOf(e: BlackboxEntry): string | undefined {
+  const c = isObj(e.record) && isObj(e.record.chain) ? e.record.chain : null;
+  return c && typeof c.receipt_id === "string" && typeof c.log_index === "number" ? `${c.receipt_id}:${c.log_index}` : undefined;
+}
+
+/** Whether the file holds a receipt for every event the agreement emitted on chain (by transaction, event and, when
+ *  the event list carries it, the receipt and log line that emitted it). */
 export function completeness(entries: readonly BlackboxEntry[], events?: readonly ChainEvent[] | null, unread?: string): Completeness {
   if (!events) return { status: "not checked", detail: `needs a chain read: ${unread ?? "the agreement's events were not read"}, so a receipt left out of the file is not caught`, missing: [] };
-  const held = new Set(entries.filter((e) => e.source === "chain").map((e) => `${e.tx} ${e.what}`));
+  const held = new Set<string>();
+  for (const e of entries) {
+    if (e.source !== "chain") continue;
+    held.add(eventKey(e.tx, e.what));
+    const at = emittedOf(e);
+    if (at) held.add(eventKey(e.tx, e.what, at));
+  }
   const seen = new Set<string>();
   const missing = events.filter((e) => {
-    const k = `${e.tx} ${e.event}`;
+    const k = eventKey(e.tx, e.event, e.emitted);
     if (held.has(k) || seen.has(k)) return false;
     seen.add(k);
     return true;
-  }).map((e) => ({ tx: e.tx, event: e.event }));
+  });
+  const total = new Set(events.map((e) => eventKey(e.tx, e.event, e.emitted))).size;
   return missing.length
     ? { status: "fail", detail: `${missing.length} of the agreement's on-chain events ${missing.length === 1 ? "has" : "have"} no receipt in the file: ${missing.slice(0, 5).map((m) => `${m.event} (tx ${short(m.tx)})`).join(", ")}${missing.length > 5 ? ", …" : ""}`, missing }
-    : { status: "pass", detail: `every one of the agreement's ${new Set(events.map((e) => `${e.tx} ${e.event}`)).size} on-chain events has its receipt in the file`, missing };
+    : { status: "pass", detail: `every one of the agreement's ${total} on-chain events has its receipt in the file`, missing };
 }
 
 /** A report's status and `ok` with completeness folded in: a left-out event fails the recording, and an unchecked

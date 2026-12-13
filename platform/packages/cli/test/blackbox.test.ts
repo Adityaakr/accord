@@ -138,6 +138,11 @@ describe("accord blackbox", () => {
     expect(v.code).toBe(1);
     expect(v.stdout.split("\n").at(-1)).toMatch(/^blackbox: not ok · .* · 0 fail · .* · 1 missing$/);
     expect(v.stdout).toContain(`complete  fail · 1 of the agreement's on-chain events has no receipt in the file: ${dropped.record.event} (tx ${dropped.record.chain.tx_hash.slice(0, 8)}…)`);
+    const many = { status: 200, body: { complete: true, entries: Array.from({ length: 200 }, (_, i) => ({ tx: `T${i}`, event: "act_refused", at: i })) } };
+    const capped = await cli(["blackbox", "verify", "cut.json", ...TRUST], { files: { "cut.json": cut }, activity: many });
+    expect(capped.code).toBe(0);
+    expect(capped.stdout).toContain("complete  not checked · needs a chain read: https://accordweb-production.up.railway.app/app/api/agreements/");
+    expect(capped.stdout).toContain("the app lists at most 200 transactions and this agreement has 200, so the list may be cut short");
     const offline = await cli(["blackbox", "verify", "cut.json", ...TRUST], { files: { "cut.json": cut } });
     expect(offline.code).toBe(0);
     expect(offline.stdout).toContain("complete  not checked · needs a chain read:");

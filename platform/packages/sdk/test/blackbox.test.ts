@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { KeyPair } from "near-api-js";
 import {
-  BLACKBOX_SCHEMA, NOTARIES, formatRecording, logSegment, parseNotaryPair, readNotaryFor, recordingSummary, verifyRecording as verifyWith, withCheckpoints,
+  BLACKBOX_SCHEMA, NOTARIES, activityEvents, formatRecording, logSegment, parseNotaryPair, readNotaryFor, recordingSummary, verifyRecording as verifyWith, withCheckpoints,
   type BlackboxOptions, type Recording,
 } from "../src/blackbox.js";
 import { chainEntry, sealRecord, type ActionRecord, type ChangeRecord, type LogEntry, type LogRecord } from "../src/receiptlog.js";
@@ -291,6 +291,31 @@ describe("verifyRecording", () => {
     expect(offline.status).toBe("not checked");
     expect(offline.completeness.detail).toMatch(/^needs a chain read: no network/);
     expect(offline.unchecked.some((u) => u.startsWith("log completeness: not checked"))).toBe(true);
+  });
+
+  it("an event list of 200 transactions, the most the app's FastNEAR listing returns, may be cut short: completeness is not checked, never pass", () => {
+    const entries = Array.from({ length: 200 }, (_, i) => ({ key: `T${i}:R${i}:0`, tx: `T${i}`, event: "act_refused" }));
+    entries.push({ key: `${a6.record.chain.tx_hash}:${a6.record.chain.receipt_id}:${a6.record.chain.log_index}`, tx: a6.record.chain.tx_hash, event: a6.record.event });
+    const capped = activityEvents(200, { complete: true, entries: entries.slice(1) });
+    expect(capped).toEqual({ eventsUnread: "the app lists at most 200 transactions and this agreement has 200, so the list may be cut short" });
+    const r = verifyWith(recording(), { trustedKeys: [key.publicKey], ...notaryRead({ seq: 5, head: log[5]!.entry_hash }), ...capped });
+    expect(r.completeness.status).toBe("not checked");
+    expect(r.status).toBe("not checked");
+    const under = activityEvents(200, { complete: true, entries: entries.slice(2) });
+    expect("events" in under && under.events.length).toBe(199);
+  });
+
+  it("two events of the same name in one transaction are two events: the one whose receipt is left out is missing", () => {
+    const { tx_hash: tx, receipt_id: rid, log_index: li } = a6.record.chain;
+    const listed = activityEvents(200, { complete: true, entries: [
+      { key: `${tx}:${rid}:${li}`, tx, event: a6.record.event },
+      { key: `${tx}:${rid}:${li + 1}`, tx, event: a6.record.event },
+    ] });
+    if (!("events" in listed)) throw new Error(listed.eventsUnread);
+    const r = verifyRecording(recording(), { ...notaryRead({ seq: 5, head: log[5]!.entry_hash }), events: listed.events });
+    expect(r.completeness.status).toBe("fail");
+    expect(r.completeness.missing).toEqual([{ tx, event: a6.record.event, emitted: `${rid}:${li + 1}` }]);
+    expect(verifyRecording(recording(), { ...notaryRead({ seq: 5, head: log[5]!.entry_hash }), events: listed.events.slice(0, 1) }).completeness.status).toBe("pass");
   });
 
   it("formats like the CLI and is read by receiptsIn as a receipt bundle", () => {

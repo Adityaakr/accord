@@ -1,5 +1,5 @@
 import {
-  BLACKBOX_SCHEMA, LOG_COMPLETENESS_NOTE, checkChainReceipt, checkLogSegment, completeness, isRecording, readNotaryFor, summarise, verifyRecording, withCheckpoints, withCompleteness,
+  BLACKBOX_SCHEMA, LOG_COMPLETENESS_NOTE, activityEvents, checkChainReceipt, checkLogSegment, completeness, isRecording, readNotaryFor, summarise, verifyRecording, withCheckpoints, withCompleteness,
   type BlackboxEntry, type BlackboxOptions, type BlackboxReport, type ChainEvent, type Completeness, type LogSegment, type Recording,
 } from "@accord/sdk/blackbox"
 import { view } from "./nearVerify"
@@ -127,13 +127,9 @@ export const readEvents: ReadEvents = async (agreement, signal) => {
 }
 
 function eventsOf(status: number, body: unknown): ChainEvent[] {
-  const b = body as { entries?: unknown; complete?: unknown } | null
-  if (status !== 200) throw new Error(`the app answered ${status || "nothing"}${errorOf(body) ? `: ${errorOf(body)}` : ""}`)
-  if (!Array.isArray(b?.entries)) throw new Error("the app did not list the agreement's events")
-  if (b.complete !== true) throw new Error("the app could not read every transaction of the agreement")
-  const list = b.entries as { tx?: unknown; event?: unknown }[]
-  if (!list.every((e) => typeof e?.tx === "string" && typeof e?.event === "string")) throw new Error("the app's event list does not name each event's transaction and event")
-  return list.map((e) => ({ tx: e.tx as string, event: e.event as string }))
+  const a = activityEvents(status, body)
+  if ("eventsUnread" in a) throw new Error(a.eventsUnread)
+  return a.events
 }
 
 async function eventsRead(agreement: string, read: ReadEvents, signal: AbortSignal): Promise<Pick<BlackboxOptions, "events" | "eventsUnread">> {
