@@ -17,6 +17,7 @@ What the server stores (Postgres, `src/server/store.ts`):
 | `heartbeats` | Keeper, agent and re-arm liveness | `/status` |
 | `faucet_grants` | One row per account the faucet funded each UTC day, and one per account under its client IP (a salted sha256, never the address); up to `FAUCET_PER_IP_PER_DAY` (default 30) per IP a day | The faucet's limit survives a redeploy; `/status` counts today's |
 | `faucet_days` | The faucet's NEAR balance at each UTC day's first check | The daily budget (`FAUCET_DAILY_BUDGET_NEAR`, default 25 NEAR of net outflow) survives a redeploy; `/status` shows today's use |
+| `evidence_files` | Release 8 Sealed Table evidence files (`accord.evidence.v1`) by sha256: the exact bytes, the agreement, the run's `request_nonce`, the signing key and the size; write-once, accepted only with a signature by a release's Sealed Table key | `GET /api/evidence/<sha256>` serves them so a run's attestation checks can be run again; the run's signed output binds the sha256 |
 
 Everything else on every page is read from the chain when the page is requested, with its source and age shown.
 The routes under `/api/dev` exist only for the local sandbox (`make serve`) and answer 404 on any other network.

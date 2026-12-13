@@ -16,6 +16,7 @@ import { TENDER_TIMELOCK_SCHEMA, tenderTimelockStore, type TenderTimelockTables 
 import { TENDER_WORK_SCHEMA, tenderWorkStore, type TenderWorkTables } from "./tenderwork.js";
 import { RECEIPT_LOG_SCHEMA, receiptLogStore, type ReceiptLogTables } from "./receiptlog.js";
 import { sha256Hex } from "@accord/sdk";
+import { EVIDENCE_SCHEMA, evidenceStore, type EvidenceTables } from "./evidence.js";
 
 export * from "./orgs.js";
 export * from "./agentlog.js";
@@ -24,6 +25,7 @@ export * from "./tenderagents.js";
 export * from "./tendertimelocks.js";
 export * from "./tenderwork.js";
 export * from "./receiptlog.js";
+export * from "./evidence.js";
 
 export interface InboxMessage {
   id: string;
@@ -66,7 +68,7 @@ create table if not exists faucet_grants (day date not null, kind text not null 
 create table if not exists faucet_days (day date primary key, open_yocto numeric not null, opened_at timestamptz not null default now());
 `;
 
-interface FileDb extends OrgTables, AgentLogTables, AlertTables, TenderAgentTables, TenderTimelockTables, TenderWorkTables, ReceiptLogTables {
+interface FileDb extends OrgTables, AgentLogTables, AlertTables, TenderAgentTables, TenderTimelockTables, TenderWorkTables, ReceiptLogTables, EvidenceTables {
   inbox: InboxMessage[];
   approvals: Approval[];
   demoVendors: DemoVendor[];
@@ -84,7 +86,7 @@ async function db(): Promise<pg.Pool | null> {
     // One multi-statement query is one transaction; the advisory lock makes processes that start together (app, agent,
     // keeper, parallel tests) create the schema one at a time: concurrent `create table if not exists` on a new table
     // otherwise fails with a duplicate key in pg_type.
-    ready = pool.query("select pg_advisory_xact_lock(4130414);" + SCHEMA + ORG_SCHEMA + AGENT_LOG_SCHEMA + ALERT_SCHEMA + TENDER_AGENT_SCHEMA + TENDER_TIMELOCK_SCHEMA + TENDER_WORK_SCHEMA + RECEIPT_LOG_SCHEMA).then(() => undefined);
+    ready = pool.query("select pg_advisory_xact_lock(4130414);" + SCHEMA + ORG_SCHEMA + AGENT_LOG_SCHEMA + ALERT_SCHEMA + TENDER_AGENT_SCHEMA + TENDER_TIMELOCK_SCHEMA + TENDER_WORK_SCHEMA + RECEIPT_LOG_SCHEMA + EVIDENCE_SCHEMA).then(() => undefined);
   }
   await ready;
   return pool;
@@ -495,3 +497,5 @@ export const tenderAgents = tenderAgentStore({ db, read: () => readFile(), mutat
 export const tenderTimelocks = tenderTimelockStore({ db, read: () => readFile(), mutate: (f) => mutate((d) => f(d)) });
 /** Agent claims, winner setups and hosted deliveries for tenders (./tenderwork.ts). */
 export const tenderWork = tenderWorkStore({ db, read: () => readFile(), mutate: (f) => mutate((d) => f(d)) });
+/** Release 8's evidence files by sha256 (./evidence.ts): write-once, served byte for byte. */
+export const evidenceFiles = evidenceStore({ db, read: () => readFile(), mutate: (f) => mutate((d) => f(d)) });

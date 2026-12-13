@@ -19,7 +19,7 @@ describe("read-only CORS", () => {
   });
 
   it("only read routes answer a CORS preflight; no write route does", () => {
-    const allowed = new Set(["api/verify/[id]/route.ts", "api/check/route.ts", "api/fund-quote/[id]/route.ts", "api/record.csv/route.ts", "record.csv/route.ts", "mcp/route.ts", "api/tenders/route.ts", "api/tenders/[id]/route.ts", "api/tenders/deliveries/[agreement]/[item]/route.ts", "api/receipt/[agreement]/[tx]/route.ts"]);
+    const allowed = new Set(["api/verify/[id]/route.ts", "api/check/route.ts", "api/fund-quote/[id]/route.ts", "api/record.csv/route.ts", "record.csv/route.ts", "mcp/route.ts", "api/tenders/route.ts", "api/tenders/[id]/route.ts", "api/tenders/deliveries/[agreement]/[item]/route.ts", "api/receipt/[agreement]/[tx]/route.ts", "api/evidence/[sha256]/route.ts"]);
     // Tender relay routes take POST from any origin on purpose: the body is data signed by the bidder's own key, the
     // board checks that signature on chain, and no session or cookie is read. They must never touch a session.
     const signedRelays = new Set([
