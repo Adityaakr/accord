@@ -18,3 +18,7 @@ export * from "./tenderwork.js";
 export * from "./timelock.js";
 export * from "./outlayer.js";
 export * from "./venue.js";
+export * from "./nearproof.js";
+export * from "./eip191.js";
+export * from "./receipt.js";
+export * from "./receiptbuild.js";
