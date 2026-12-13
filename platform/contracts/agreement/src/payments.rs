@@ -676,7 +676,7 @@ impl Agreement {
         if code == RefusalCode::Canary {
             self.canary_tripped = true;
             if counts && self.agent_key.is_some() {
-                self.revoke_current("canary");
+                self.revoke_for("canary", Some(seq));
                 return seq;
             }
         }
@@ -685,20 +685,26 @@ impl Agreement {
             self.refusal_times.retain(|&at| at + window > t);
             self.refusal_times.push(t);
             if self.refusal_times.len() >= usize::from(self.params.refusal_limit) {
-                self.revoke_current("refusal_limit");
+                self.revoke_for("refusal_limit", Some(seq));
             }
         }
         seq
     }
 
     pub(crate) fn revoke_current(&mut self, reason: &str) {
+        self.revoke_for(reason, None);
+    }
+
+    /// `refusal_seq` (release 8): the refusal that revoked the key automatically, so the revoke names its cause.
+    fn revoke_for(&mut self, reason: &str, refusal_seq: Option<u64>) {
         let key = self.agent_key.take().expect("a current key");
         self.remember_revoked(key.clone());
         self.refusal_times.clear();
-        emit(
-            "agent_key_revoked",
-            json!({"public_key": key, "reason": reason}),
-        );
+        let mut data = json!({"public_key": key, "reason": reason});
+        if let Some(seq) = refusal_seq {
+            data["refusal_seq"] = json!(seq);
+        }
+        emit("agent_key_revoked", data);
         Promise::new(env::current_account_id())
             .delete_key(key)
             .detach();

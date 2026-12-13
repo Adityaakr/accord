@@ -1502,3 +1502,173 @@ fn the_payee_run_asks_for_the_seconds_its_deposit_was_computed_for() {
     );
     assert_eq!(*deposit, crate::recipients::PAYEE_DEPOSIT);
 }
+
+// Release 8: events that name what changed, and the model check.
+
+fn event(name: &str) -> Value {
+    let line = get_logs()
+        .into_iter()
+        .rev()
+        .find(|l| l.contains(&format!("\"event\":\"{name}\"")))
+        .unwrap_or_else(|| panic!("no {name} event"));
+    let v: Value = serde_json::from_str(line.strip_prefix("EVENT_JSON:").unwrap()).unwrap();
+    v["data"][0].clone()
+}
+
+#[test]
+fn agreement_created_names_the_params_hash_model_and_canaries() {
+    let _ = new_agreement(Kind::Procurement);
+    let e = event("agreement_created");
+    assert_eq!(e["params_hash"], json!(to_hex(&jcs_sha256(&params()))));
+    assert_eq!(e["model"], "z-ai/glm-5.3-flash");
+    assert_eq!(
+        e["canaries"],
+        json!(["halcyon-mm-payments.testnet", CANARY])
+    );
+    assert_eq!(
+        e["params_hash"],
+        json!(to_hex(&procurement_terms().params_hash)),
+        "the same hash the approved terms carry"
+    );
+}
+
+#[test]
+fn a_replaced_mandate_names_the_commitment_it_replaced() {
+    let mut a = new_agreement(Kind::Procurement);
+    call(BUYER, None, T0 + 3, vec![]);
+    a.commit_mandate(
+        "11".repeat(32),
+        Base64VecU8(vec![1]),
+        "02".to_string() + &"ab".repeat(32),
+        pk([4; 32]),
+    );
+    let first = event("mandate_committed");
+    assert_eq!(first["replaces"], Value::Null);
+    assert_eq!(first["at"], json!(T0 + 3));
+    call(BUYER, None, T0 + 5, vec![]);
+    a.commit_mandate(
+        "33".repeat(32),
+        Base64VecU8(vec![2]),
+        "02".to_string() + &"ab".repeat(32),
+        pk([4; 32]),
+    );
+    let second = event("mandate_committed");
+    assert_eq!(second["commitment"], json!("33".repeat(32)));
+    assert_eq!(second["replaces"], json!("11".repeat(32)));
+    assert_eq!(second["role"], "buyer");
+}
+
+#[test]
+fn an_automatic_revoke_names_the_refusal_that_caused_it() {
+    let mut a = ready_to_pay();
+    let _ = refused(agent_pay(&mut a, 1, 1, RECIPIENT, T0 + 110));
+    assert_eq!(
+        refused(agent_pay(&mut a, 1, 12_000_000, CANARY, T0 + 111)),
+        RefusalCode::Canary
+    );
+    let e = event("agent_key_revoked");
+    assert_eq!(e["reason"], "canary");
+    assert_eq!(e["refusal_seq"], json!(2));
+
+    let mut a = ready_to_pay();
+    for i in 0..5 {
+        let _ = refused(agent_pay(&mut a, 1, 1, RECIPIENT, T0 + 110 + i));
+    }
+    let e = event("agent_key_revoked");
+    assert_eq!(e["reason"], "refusal_limit");
+    assert_eq!(e["refusal_seq"], json!(5));
+
+    let mut a = ready_to_pay();
+    call(BUYER, None, T0 + 105, vec![]);
+    a.revoke_agent();
+    let e = event("agent_key_revoked");
+    assert_eq!(e["reason"], "buyer");
+    assert!(
+        e.get("refusal_seq").is_none(),
+        "a buyer's revoke has no refusal behind it"
+    );
+}
+
+fn deliver_sealed(a: &mut Agreement, out: Value, at: u64) {
+    call(
+        me().as_str(),
+        None,
+        at,
+        vec![PromiseResult::Successful(out.to_string().into_bytes())],
+    );
+    a.on_sealed_result(nonce(a));
+}
+
+#[test]
+fn an_outcome_from_another_model_is_refused() {
+    let mut a = new_agreement(Kind::Procurement);
+    commit_both(&mut a);
+    call("accord-keeper.testnet", None, T0, vec![]);
+    let _ = a.start_negotiation();
+    let mut out = sealed_output(&a, &procurement_terms());
+    out["model"]["id"] = json!("some/other-model");
+    deliver_sealed(&mut a, sign(SEALED, out), T0 + 1);
+    assert_eq!(a.state, State::Sealed);
+    assert_eq!(event("negotiation_failed")["reason"], "model differs");
+
+    // no model at all, on an outcome that called the model
+    call("accord-keeper.testnet", None, T0 + 2, vec![]);
+    let _ = a.start_negotiation();
+    let mut out = sealed_output(&a, &procurement_terms());
+    out["model"] = Value::Null;
+    deliver_sealed(&mut a, sign(SEALED, out), T0 + 3);
+    assert_eq!(event("negotiation_failed")["reason"], "model differs");
+
+    // the model the agreement names passes
+    call("accord-keeper.testnet", None, T0 + 4, vec![]);
+    let _ = a.start_negotiation();
+    let out = sealed_output(&a, &procurement_terms());
+    deliver_sealed(&mut a, out, T0 + 5);
+    assert_eq!(a.state, State::Attested);
+}
+
+#[test]
+fn a_walk_away_must_name_the_model_but_bad_input_need_not() {
+    let no_deal = |a: &Agreement, reason: &str, model: Value| {
+        let mut out = sealed_output(a, &procurement_terms());
+        for k in ["terms", "terms_hash", "documents"] {
+            out[k] = Value::Null;
+        }
+        out["outcome"] = json!("no_deal");
+        out["no_deal_reason"] = json!(reason);
+        out["model"] = model;
+        sign(SEALED, out)
+    };
+    let mut a = new_agreement(Kind::Procurement);
+    commit_both(&mut a);
+    call("accord-keeper.testnet", None, T0, vec![]);
+    let _ = a.start_negotiation();
+    let out = no_deal(&a, "WALK_AWAY", Value::Null);
+    deliver_sealed(&mut a, out, T0 + 1);
+    assert_eq!(
+        a.state,
+        State::Sealed,
+        "a walk-away happened after the model was called"
+    );
+    call("accord-keeper.testnet", None, T0 + 2, vec![]);
+    let _ = a.start_negotiation();
+    let out = no_deal(&a, "BAD_INPUT", Value::Null);
+    deliver_sealed(&mut a, out, T0 + 3);
+    assert_eq!(
+        a.state,
+        State::NoDeal,
+        "BAD_INPUT is reached before any model call"
+    );
+
+    let mut a = new_agreement(Kind::Procurement);
+    commit_both(&mut a);
+    call("accord-keeper.testnet", None, T0, vec![]);
+    let _ = a.start_negotiation();
+    let out = no_deal(&a, "BAD_INPUT", json!({"id": "some/other-model"}));
+    deliver_sealed(&mut a, out, T0 + 1);
+    assert_eq!(
+        a.state,
+        State::Sealed,
+        "a model it names must still be the agreement's"
+    );
+}

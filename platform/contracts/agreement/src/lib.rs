@@ -432,6 +432,7 @@ impl Agreement {
             model: args.model,
             canaries: args.canaries,
         }));
+        let cfg = this.config.get().as_ref().expect("config just set");
         emit(
             "agreement_created",
             serde_json::json!({
@@ -443,6 +444,12 @@ impl Agreement {
                 "token": this.token,
                 "release": this.release,
                 "mode": this.params.mode,
+                // release 8: the agent's limits (by hash: the terms both companies approve carry the same hash),
+                // the model the Sealed Table must use, and the tripwire accounts, so creation is on the record
+                // without reading state
+                "params_hash": accord_core::hash::to_hex(&accord_core::hash::jcs_sha256(&this.params)),
+                "model": cfg.model,
+                "canaries": cfg.canaries,
             }),
         );
         // Register the agreement with the token so the buyer can fund it.
