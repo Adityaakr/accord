@@ -22,14 +22,18 @@ describe("deliver evidence", () => {
   });
   it("refuses this app's delivery routes, which serve only the demo document, for a vendor's own file", () => {
     for (const u of [`${ORIGIN}/app/deliveries/${AG}/0`, `${ORIGIN}/deliveries/${AG}/0`, `${ORIGIN}/app/api/deliveries/a7.accord-v2.testnet/3`, demoEvidence(AG, 2, ORIGIN).uri]) {
-      expect(uriProblem(u), u).toMatch(/this app does not host vendor files/);
+      expect(uriProblem(u, ORIGIN), u).toMatch(/this app does not host vendor files/);
     }
   });
   it("accepts an http(s) URL the contract takes and says why it would not", () => {
-    expect(uriProblem("https://files.vendor.example/deliveries/item-0.pdf")).toBeNull();
-    expect(uriProblem("")).toMatch(/Give the URI/);
-    expect(uriProblem("not a url")).toMatch(/not a URL/);
-    expect(uriProblem("ftp://x.example/f")).toMatch(/https:\/\//);
-    expect(uriProblem(`https://x.example/${"a".repeat(MAX_URI)}`)).toMatch(/longer than 300/);
+    expect(uriProblem("https://files.vendor.example/deliveries/item-0.pdf", ORIGIN)).toBeNull();
+    expect(uriProblem("https://cdn.vendor.example/deliveries/x/y.pdf", ORIGIN)).toBeNull();
+    expect(uriProblem("https://bucket.s3.amazonaws.com/deliveries/order-7/report.pdf", ORIGIN)).toBeNull();
+    expect(uriProblem(`https://cdn.vendor.example/app/deliveries/${AG}/0`, ORIGIN)).toBeNull();
+    expect(uriProblem(`${ORIGIN}/app/docs/report.pdf`, ORIGIN)).toBeNull();
+    expect(uriProblem("", ORIGIN)).toMatch(/Give the URI/);
+    expect(uriProblem("not a url", ORIGIN)).toMatch(/not a URL/);
+    expect(uriProblem("ftp://x.example/f", ORIGIN)).toMatch(/https:\/\//);
+    expect(uriProblem(`https://x.example/${"a".repeat(MAX_URI)}`, ORIGIN)).toMatch(/longer than 300/);
   });
 });

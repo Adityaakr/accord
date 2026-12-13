@@ -3,7 +3,7 @@
 // serves at its delivery URL; any other room delivers a file the vendor chooses, hashed in the browser (the file never
 // leaves it), with the URI where the buyer can fetch it.
 import { demoDelivery, demoDeliveryPath, sha256Hex } from "@accord/sdk";
-import { withBase } from "./basePath";
+import { BASE_PATH, withBase } from "./basePath";
 
 /** The contract refuses a longer URI (`ERR_TOO_LARGE`, contracts/agreement/src/evidence.rs). */
 export const MAX_URI = 300;
@@ -15,17 +15,24 @@ export function demoEvidence(agreement: string, item: number, origin: string): D
   return { hash: demoDelivery(agreement, item).hash, uri: `${origin}${withBase(demoDeliveryPath(agreement, item))}` };
 }
 
-
 /** sha256 of the deliverable's exact bytes, as 64 lowercase hex characters. */
 export function fileEvidenceHash(bytes: Uint8Array): string {
   return sha256Hex(bytes);
 }
 
-/** This app's delivery routes (with or without its base path), which serve only the demo vendor's document. */
-const APP_DELIVERY_PATH = /^(\/app)?(\/api)?\/deliveries\/[^/]+\/[^/]+\/?$/;
+/** This app's delivery routes (after its base path), which serve only the demo vendor's document. */
+const APP_DELIVERY_PATH = /^(\/api)?\/deliveries\/[^/]+\/[^/]+\/?$/;
+
+/** True when `url` is this app's own delivery route: on the app's host (or the site that redirects into it), with or without the base path. */
+function isAppDeliveryUrl(url: URL, appOrigin: string): boolean {
+  if (url.host !== new URL(appOrigin).host) return false;
+  const p = url.pathname;
+  const path = BASE_PATH && (p === BASE_PATH || p.startsWith(BASE_PATH + "/")) ? p.slice(BASE_PATH.length) : p;
+  return APP_DELIVERY_PATH.test(path);
+}
 
 /** Why a URI cannot be submitted, or null: an http(s) URL of at most MAX_URI characters, not this app's delivery route. */
-export function uriProblem(uri: string): string | null {
+export function uriProblem(uri: string, appOrigin: string): string | null {
   const u = uri.trim();
   if (!u) return "Give the URI where the buyer can fetch the file.";
   if (u.length > MAX_URI) return `The URI is longer than ${MAX_URI} characters, which the contract refuses.`;
@@ -36,6 +43,6 @@ export function uriProblem(uri: string): string | null {
     return "The URI is not a URL.";
   }
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "The URI must start with https:// or http://.";
-  if (APP_DELIVERY_PATH.test(parsed.pathname)) return "Give the address where the buyer can fetch this file; this app does not host vendor files.";
+  if (isAppDeliveryUrl(parsed, appOrigin)) return "Give the address where the buyer can fetch this file; this app does not host vendor files.";
   return null;
 }

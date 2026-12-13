@@ -266,7 +266,7 @@ function DeliverItem({ busy, item, onSubmit }: { busy: string | null; item: numb
       setReading(false);
     }
   }
-  const problem = uriProblem(uri);
+  const problem = uriProblem(uri, location.origin);
   return (
     <form className={styles.form} onSubmit={(e) => { e.preventDefault(); if (file && !problem) onSubmit(file.hash, uri.trim()); }}>
       <label className={styles.field}><span className="small">Deliverable file (hashed here with sha256; it is not uploaded)</span>
