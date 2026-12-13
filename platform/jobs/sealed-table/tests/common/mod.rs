@@ -192,6 +192,7 @@ pub fn synthetic_attestation(signer: &str) -> Attestation {
         gateway: part("0x00000000000000000000000000000000000000aa", false),
         candidates: vec![part(signer, true)],
         local: false,
+        evidence: None,
     }
 }
 

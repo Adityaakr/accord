@@ -59,7 +59,11 @@ impl<'a> Deps<'a> {
 
 pub fn run(input: &Value, deps: &Deps) -> Value {
     match accord_jobkit::mode(input) {
-        "pubkey" => keys::pubkey_output(JOB, &keys::signing_key(&deps.seed, PAYEE_SIGN_INFO)),
+        "pubkey" => accord_jobkit::pq::pubkey_output(
+            JOB,
+            &keys::signing_key(&deps.seed, PAYEE_SIGN_INFO),
+            &accord_jobkit::pq::pq_signing_key(&deps.seed, accord_jobkit::pq::PAYEE_PQ_INFO),
+        ),
         "prove" => prove(input, deps).unwrap_or_else(|e| error_output("prove", e)),
         other => error_output(other, "unknown mode: expected pubkey or prove"),
     }
@@ -454,9 +458,12 @@ fn prove(input: &Value, deps: &Deps) -> Result<Value, String> {
         "rating": rating,
         "reasons": reasons,
     });
-    Ok(keys::sign(
+    // Both signatures (release 8): ML-DSA-65 over the proof, then ed25519 over it and `sig_pq` (the contract checks
+    // only the ed25519 one; `accord_jobkit::pq`).
+    Ok(accord_jobkit::pq::sign_hybrid(
         out,
         &keys::signing_key(&deps.seed, PAYEE_SIGN_INFO),
+        &accord_jobkit::pq::pq_signing_key(&deps.seed, accord_jobkit::pq::PAYEE_PQ_INFO),
     ))
 }
 

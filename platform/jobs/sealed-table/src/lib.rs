@@ -5,6 +5,7 @@
 //! whole run is testable natively against recorded fixtures.
 
 pub mod attest;
+pub mod evidence;
 pub mod host;
 pub mod keys;
 pub mod leak;

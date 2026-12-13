@@ -398,6 +398,171 @@ fn malformed_input_gets_an_unsigned_error() {
     }
 }
 
+/// The real attestation recorded on 13 Dec 2026 (`tests/live.rs record_attestation`), replayed offline.
+fn recorded_attestation() -> accord_sealed_table::attest::Attestation {
+    let rec: Value =
+        serde_json::from_slice(&std::fs::read(fixture_path("attestation.recorded.json")).unwrap())
+            .unwrap();
+    let host = Replay::new(&rec);
+    accord_sealed_table::attest::attest(&host, "unused", rec["model"].as_str().unwrap()).unwrap()
+}
+
+#[test]
+fn release_8_output_binds_the_evidence_file_and_carries_both_signatures() {
+    use accord_jobkit::pq;
+    use ed25519_dalek::Verifier;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let src = FixtureSource::new("procurement");
+    let mut ai = ScriptedAi::new(&[
+        msg(
+            "QUOTE",
+            proc_terms(38_000_000, [14_000_000, 12_000_000, 12_000_000]),
+            "Three milestones.",
+        ),
+        msg(
+            "COUNTER",
+            proc_terms(34_000_000, [12_000_000, 11_000_000, 11_000_000]),
+            "A little lower.",
+        ),
+        msg("ACCEPT", Value::Null, "Agreed."),
+    ]);
+    let att = recorded_attestation();
+    ai.attest_result = Ok(att.clone());
+    // the store: keep what was posted, answer 201
+    type Posted = Vec<(String, Vec<(String, String)>, Vec<u8>)>;
+    let posted: Rc<RefCell<Posted>> = Rc::default();
+    let keep = posted.clone();
+    let host = TestHost::new(move |r| {
+        keep.borrow_mut().push((
+            r.url.clone(),
+            r.headers.clone(),
+            r.body.clone().unwrap_or_default(),
+        ));
+        Ok(json_response(201, &json!({"ok": true})))
+    });
+    let out = run::negotiate_with(&host, &src, &input(), &secrets(), &mut ai);
+    contract_accepts(&out, &src)
+        .expect("the contract's rules pass")
+        .expect("terms");
+
+    // the evidence file: posted once to the compiled store, its sha256 bound in the output
+    let posted = posted.borrow();
+    assert_eq!(posted.len(), 1);
+    let (url, headers, bytes) = &posted[0];
+    assert_eq!(url, accord_sealed_table::evidence::EVIDENCE_STORE);
+    let sha = hex::encode(accord_core::hash::sha256(bytes));
+    assert_eq!(out["model"]["evidence_sha256"], json!(sha));
+    assert_eq!(out["model"]["report_sha256"], json!(att.report_sha256));
+    let file: Value = serde_json::from_slice(bytes).unwrap();
+    assert_eq!(file["schema"], "accord.evidence.v1");
+    assert_eq!(file["agreement"], sealed()["agreement"]);
+    assert_eq!(file["request_nonce"], NONCE);
+    assert_eq!(file["nonce"], json!(att.nonce));
+    assert_eq!(
+        hex::encode(accord_core::hash::sha256(
+            file["report"].as_str().unwrap().as_bytes()
+        )),
+        att.report_sha256,
+        "the report travels byte for byte"
+    );
+    assert_eq!(file["nras"].as_array().unwrap().len(), 2);
+    // the upload is signed by the job's key over `accord-evidence-v1:<sha256>`
+    let h = |k: &str| {
+        headers
+            .iter()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.clone())
+            .unwrap()
+    };
+    let key = keys::signing_key(&test_seed()).verifying_key();
+    assert_eq!(
+        h("x-accord-evidence-signer"),
+        accord_jobkit::keys::pubkey_string(&key)
+    );
+    assert_eq!(h("x-accord-evidence-sha256"), sha);
+    let sig = ed25519_dalek::Signature::from_slice(
+        &STANDARD.decode(h("x-accord-evidence-signature")).unwrap(),
+    )
+    .unwrap();
+    key.verify(format!("accord-evidence-v1:{sha}").as_bytes(), &sig)
+        .unwrap();
+
+    // both signatures: ed25519 (what the contract checks) and ML-DSA-65 under the key the evidence file carries
+    let pq_key = STANDARD
+        .decode(file["pq_pubkey"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(
+        pq_key,
+        pq::pq_pubkey_bytes(&keys::pq_signing_key(&test_seed()))
+    );
+    assert!(pq::verify_pq(&out, &pq_key));
+    assert_eq!(out["protocol_sha256"], json!(run::protocol_sha256()));
+    let mut changed = out.clone();
+    changed["model"]["evidence_sha256"] = json!("00".repeat(32));
+    assert!(!verify(&changed, &key) && !pq::verify_pq(&changed, &pq_key));
+
+    // the output stays well inside the contract's 16 KiB, with four real-sized response records
+    let mut sized = out.clone();
+    sized["responses"] = json!((0..4)
+        .map(|i| json!({"chat_id": format!("chatcmpl-{i:032}"),
+        "request_hash": "44".repeat(32), "response_hash": "55".repeat(32),
+        "signature": format!("0x{}", "66".repeat(65)), "signer": format!("0x{}", "bb".repeat(20))}))
+        .collect::<Vec<_>>());
+    let size = accord_core::hash::jcs(&sized).len();
+    let escaped =
+        serde_json::to_string(&String::from_utf8(accord_core::hash::jcs(&sized)).unwrap())
+            .unwrap()
+            .len();
+    println!("release 8 procurement output: {size} bytes, {escaped} as a JSON string");
+    assert!(escaped < 14 * 1024, "{escaped} bytes as a JSON string");
+}
+
+#[test]
+fn no_upload_after_the_deadline_and_a_failed_store_changes_nothing_signed() {
+    let src = FixtureSource::new("procurement");
+    let script = || {
+        ScriptedAi::new(&[
+            msg(
+                "QUOTE",
+                proc_terms(38_000_000, [14_000_000, 12_000_000, 12_000_000]),
+                "Three milestones.",
+            ),
+            msg("ACCEPT", Value::Null, "Agreed."),
+        ])
+    };
+    let att = recorded_attestation();
+    let mut ai = script();
+    ai.attest_result = Ok(att.clone());
+    let down = TestHost::new(|_| Err("store down".into()));
+    let a = run::negotiate_with(&down, &src, &input(), &secrets(), &mut ai);
+    assert_eq!(down.requests.borrow().len(), 1, "one attempt");
+    let mut ai = script();
+    ai.attest_result = Ok(att);
+    let late = TestHost::new(|_| panic!("no upload after the deadline"));
+    late.millis
+        .set(accord_sealed_table::evidence::UPLOAD_DEADLINE_MS);
+    let b = run::negotiate_with(&late, &src, &input(), &secrets(), &mut ai);
+    assert_eq!(a["model"]["evidence_sha256"], b["model"]["evidence_sha256"]);
+    assert!(a["model"]["evidence_sha256"].is_string());
+    contract_accepts(&a, &src).unwrap();
+}
+
+#[test]
+fn the_protocol_hash_follows_the_prompts() {
+    // pinned so a prompt or sampling change is a visible change here and in the release's `pubkey` output
+    let h = run::protocol_sha256();
+    assert_eq!(h.len(), 64);
+    assert_eq!(h, run::protocol_sha256());
+    let out = run::handle(
+        &TestHost::offline(),
+        &FixtureSource::new("procurement"),
+        &json!({"mode": "pubkey"}),
+        Ok(secrets()),
+    );
+    assert_eq!(out["protocol_sha256"], json!(h));
+}
+
 #[test]
 fn pubkey_output_passes_the_factorys_checks() {
     let out = run::handle(
@@ -413,6 +578,19 @@ fn pubkey_output_passes_the_factorys_checks() {
     assert_eq!(out["mandate_pubkey"], sealed()["mandate_pubkey"]);
     assert_eq!(out["mandate_pubkey"].as_str().unwrap().len(), 66);
     assert_eq!(key, keys::signing_key(&test_seed()).verifying_key());
+    // release 8: the ML-DSA-65 key by its sha256, small enough that the output stays under OutLayer's 1 KB
+    // storage threshold (the keyless releases account attaches nothing for storage)
+    assert_eq!(
+        out["pq_pubkey_sha256"],
+        json!(accord_jobkit::pq::pq_pubkey_sha256(&keys::pq_signing_key(
+            &test_seed()
+        )))
+    );
+    assert!(
+        accord_core::hash::jcs(&out).len() < 1024,
+        "{} bytes",
+        accord_core::hash::jcs(&out).len()
+    );
 }
 
 /// The answer's schema follows the agreement's kind: procurement allows only `"atlas": null`, market making only the

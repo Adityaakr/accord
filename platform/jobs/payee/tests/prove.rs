@@ -222,8 +222,21 @@ fn a_clean_simple_file_proves_and_allows() {
     assert_eq!(contract_accepts(&out), Ok((Rating::Allow, vec![])));
     let expected_sha =
         accord_core::hash::to_hex(&accord_core::hash::sha256(&fixture("accord.simple.json")));
+    // release 8: the ML-DSA-65 signature verifies under the key the proof names, and covers everything but the
+    // two signatures
+    let pq = accord_jobkit::pq::pq_signing_key(&SEED, accord_jobkit::pq::PAYEE_PQ_INFO);
+    assert!(accord_jobkit::pq::verify_pq(
+        &out,
+        &accord_jobkit::pq::pq_pubkey_bytes(&pq)
+    ));
+    assert_eq!(
+        out["pq_pubkey_sha256"],
+        json!(accord_jobkit::pq::pq_pubkey_sha256(&pq))
+    );
     let mut unsigned = out.clone();
-    unsigned.as_object_mut().unwrap().remove("sig");
+    for k in ["sig", "sig_pq", "pq_pubkey_sha256"] {
+        unsigned.as_object_mut().unwrap().remove(k);
+    }
     assert_eq!(
         unsigned,
         json!({"mode": "prove", "agreement": AGREEMENT, "version": 1, "domain": DOMAIN,

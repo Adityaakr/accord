@@ -52,7 +52,13 @@ impl<'a> Deps<'a> {
 
 pub fn run(input: &Value, deps: &Deps) -> Value {
     match accord_jobkit::mode(input) {
-        "pubkey" => keys::pubkey_output(JOB, &keys::signing_key(&deps.seed, OBSERVER_SIGN_INFO)),
+        // The observer names its ML-DSA-65 key but signs observations with ed25519 only: anyone may submit an
+        // observation on chain, and 4.4 KB more per slot is not worth it there.
+        "pubkey" => accord_jobkit::pq::pubkey_output(
+            JOB,
+            &keys::signing_key(&deps.seed, OBSERVER_SIGN_INFO),
+            &accord_jobkit::pq::pq_signing_key(&deps.seed, accord_jobkit::pq::OBSERVER_PQ_INFO),
+        ),
         "observe" => observe(input, deps).unwrap_or_else(|e| error_output("observe", e)),
         other => error_output(other, "unknown mode: expected pubkey or observe"),
     }

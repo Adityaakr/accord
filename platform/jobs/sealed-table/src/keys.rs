@@ -4,6 +4,7 @@
 //! order, zero mapped to one, the same reduction as the SDK's document key).
 
 use accord_jobkit::keys::{pubkey_string, sign, signing_key as derive_ed25519, SigningKey};
+use accord_jobkit::pq::{self, PqSigningKey, SEALED_TABLE_PQ_INFO};
 use hkdf::Hkdf;
 use k256::elliptic_curve::ops::Reduce;
 use k256::elliptic_curve::sec1::ToEncodedPoint;
@@ -18,6 +19,11 @@ pub const JOB: &str = "sealed_table";
 
 pub fn signing_key(seed: &[u8; 32]) -> SigningKey {
     derive_ed25519(seed, SIGN_INFO)
+}
+
+/// The ML-DSA-65 key (release 8), from the same seed: `HKDF(seed, "accord/sealed-table/sign-pq/v1")`.
+pub fn pq_signing_key(seed: &[u8; 32]) -> PqSigningKey {
+    pq::pq_signing_key(seed, SEALED_TABLE_PQ_INFO)
 }
 
 /// The mandate key's secret scalar, big-endian.
@@ -40,7 +46,10 @@ pub fn mandate_pubkey(secret: &[u8; 32]) -> String {
 }
 
 /// The `pubkey` mode's answer: both public keys, signed by the signing key it announces (the factory's
-/// `store_pubkey` checks that signature and requires a 66-character mandate key).
+/// `store_pubkey` checks that signature and requires a 66-character mandate key). Since release 8 it also names the
+/// ML-DSA-65 key by its sha256 and the negotiators' instructions by `protocol_sha256`, so the release's attested key
+/// run fixes both. (The ML-DSA key itself, 1,952 bytes, would make the output large enough that OutLayer charges for
+/// storing it, which the keyless releases account does not attach.)
 pub fn pubkey_output(seed: &[u8; 32]) -> Value {
     let key = signing_key(seed);
     sign(
@@ -49,6 +58,8 @@ pub fn pubkey_output(seed: &[u8; 32]) -> Value {
             "job": JOB,
             "signing_pubkey": pubkey_string(&key.verifying_key()),
             "mandate_pubkey": mandate_pubkey(&mandate_secret(seed)),
+            "pq_pubkey_sha256": pq::pq_pubkey_sha256(&pq_signing_key(seed)),
+            "protocol_sha256": crate::run::protocol_sha256(),
         }),
         &key,
     )
