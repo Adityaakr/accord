@@ -3,7 +3,8 @@
 
 import { FUNDING_SOURCES, NotAnAgreementError, fundingQuotes, guardedPay, isFundingSource, type FundingQuote, type FundingSource, pluralCount, sha256Hex, type AgreementClient, type CreateArgs, type Kind, type Mandate, type Params,
   type PreflightResult, type TxResult, type VerifyReport, formatVerdict, receiptFile, receiptsIn, verifyReceipt,
-  type ReceiptBuilder, type LogCheckpoint, type LogEntry, verifyChain } from "@accord/sdk";
+  type ReceiptBuilder, type LogCheckpoint, type LogEntry, verifyChain, BLACKBOX_SCHEMA, formatRecording, verifyRecording,
+  type LogSegment, type Recording } from "@accord/sdk";
 import { tender } from "./tender.js";
 import { flagBool, flagInt, flagString, flagStrings, requireFlag, toInt, type ParsedArgs } from "./args.js";
 import { DEFAULT_ALLOWANCE, parseAmount, parseNear } from "./amount.js";
@@ -47,6 +48,10 @@ export interface Deps {
   receiptBuilder?(o: { archivalRpc?: string }): ReceiptSource;
   /** Writes a new file; refuses to overwrite one that exists. */
   writeNewFile?(path: string, content: string): Promise<void>;
+  /** GETs a JSON document (`blackbox build` reads the app's log slice); injected in tests. */
+  fetchJson?(url: string): Promise<{ status: number; body: unknown }>;
+  /** The time now, ISO (a recording's `recorded_at`); injected in tests. */
+  now?(): string;
 }
 
 /** What `receipt build` uses of the SDK's ReceiptBuilder. */
@@ -639,13 +644,88 @@ const receipt: Handler = async (ctx) => {
   return 0;
 };
 
+/** Where `blackbox build` reads an agreement's receipt-log slice when `--app` and ACCORD_APP_URL are unset. */
+export const DEFAULT_APP = "https://accordweb-production.up.railway.app/app";
+
+/**
+ * `blackbox build`: a Black Box recording (`accord.blackbox.v1`, INTERFACES.md 16a): every on-chain event of the
+ * agreement as an `accord.receipt.v1` (archival RPC, no key) and the receipt log's slice about it from the app
+ * (`GET <app>/api/blackbox/<agreement>/log`; `--no-log` leaves it out). `blackbox verify`: checks a recording with no
+ * network, each entry `pass`, `fail` or `not checked`; exits 1 when any entry fails.
+ */
+const blackbox: Handler = async (ctx) => {
+  const sub = pos(ctx, 0, "build|verify");
+  if (sub === "verify") {
+    const file = pos(ctx, 1, "file");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(await ctx.deps.readText(file));
+    } catch (e) {
+      if (e instanceof SyntaxError) throw new Error(`${file} is not JSON`);
+      throw e;
+    }
+    const r = verifyRecording(parsed, { trustHeads: flagStrings(ctx.args, "trust-head"), trustProducers: flagStrings(ctx.args, "trust-producers") });
+    ctx.out.block(formatRecording(r), { file, ...r });
+    return r.ok ? 0 : 1;
+  }
+  if (sub !== "build") throw new Error(`unknown: blackbox ${sub}`);
+  const id = requireFlag(ctx.args, "agreement");
+  const outPath = flagString(ctx.args, "out");
+  if (outPath !== undefined && !ctx.deps.writeNewFile) throw new Error("writing files is not available here");
+  if (!ctx.deps.receiptBuilder) throw new Error("blackbox build is not available here");
+  const network = (flagString(ctx.args, "network") ?? ctx.env.NEAR_NETWORK ?? "testnet") as Recording["subject"]["network"];
+  const archivalRpc = flagString(ctx.args, "archival-rpc") ?? (ctx.env.NEAR_ARCHIVAL_RPC_URL || undefined);
+  const receipts = await ctx.deps.receiptBuilder({ archivalRpc }).forAgreement(id, { limit: flagInt(ctx.args, "limit") });
+  const gaps: Recording["gaps"] = [];
+  let log: LogSegment | null = null;
+  if (flagBool(ctx.args, "no-log")) {
+    gaps.push({ what: "receipt log", reason: "left out with --no-log" });
+  } else {
+    const app = (flagString(ctx.args, "app") ?? ctx.env.ACCORD_APP_URL ?? DEFAULT_APP).replace(/\/+$/, "");
+    const url = `${app}/api/blackbox/${encodeURIComponent(id)}/log`;
+    try {
+      if (!ctx.deps.fetchJson) throw new Error("reading the app is not available here");
+      const { status, body } = await ctx.deps.fetchJson(url);
+      const b = body as { segment?: LogSegment | null; gap?: string | null; error?: string } | null;
+      if (status !== 200) gaps.push({ what: "receipt log", reason: `${url} answered ${status}${b?.error ? `: ${b.error}` : ""}` });
+      else {
+        log = b?.segment ?? null;
+        if (b?.gap) gaps.push({ what: "receipt log", reason: b.gap });
+      }
+    } catch (e) {
+      gaps.push({ what: "receipt log", reason: `${url} could not be read: ${(e as Error).message}` });
+    }
+  }
+  const recording: Recording = {
+    schema: BLACKBOX_SCHEMA, subject: { agreement: id, network }, recorded_at: ctx.deps.now?.() ?? new Date().toISOString(),
+    receipts, log, gaps,
+  };
+  const r = verifyRecording(recording);
+  if (!receipts.length && !log) {
+    ctx.out.fail(`blackbox build: nothing recorded for ${id}: no Accord event and no log record`, { agreement: id, error: "nothing recorded", gaps });
+    return 1;
+  }
+  if (outPath === undefined) {
+    ctx.out.block([toJson(recording)], recording);
+    return 0;
+  }
+  await ctx.deps.writeNewFile!(outPath, `${toJson(recording)}\n`);
+  ctx.out.block([
+    header("blackbox build", id),
+    line("wrote", `${outPath} · ${receipts.length} on-chain ${receipts.length === 1 ? "receipt" : "receipts"} · ${log ? `${log.entries.length} log ${log.entries.length === 1 ? "record" : "records"} (entries ${log.from}..${log.from + log.links.length - 1})` : "no log records"}`),
+    ...gaps.map((g) => line("gap", `${g.what}: ${g.reason}`)),
+    line("check", `${r.counts.pass} pass · ${r.counts.fail} fail · ${r.counts.not_checked} not checked (accord blackbox verify ${outPath})`),
+  ], { agreement: id, out: outPath, receipts: receipts.length, log: log ? log.entries.length : 0, gaps, counts: r.counts });
+  return 0;
+};
+
 export const COMMANDS: Record<string, Handler> = {
   create, seal, negotiate, approve, fund, recipient, deliver, accept, dispute, agent, pay, exception, period, claim,
-  close, withdraw, show, refusals, receipts, receipt, check, "fund-quote": fundQuote, verify: verifyCmd, "sealed-check": sealedCheck, watch, recycle, tender, log: logCmd,
+  close, withdraw, show, refusals, receipts, receipt, check, "fund-quote": fundQuote, verify: verifyCmd, "sealed-check": sealedCheck, watch, recycle, tender, log: logCmd, blackbox,
 };
 
 /** Commands that read only; they run without `--as`. */
-export const READ_ONLY = new Set(["show", "refusals", "receipts", "receipt", "check", "fund-quote", "verify", "watch", "log"]);
+export const READ_ONLY = new Set(["show", "refusals", "receipts", "receipt", "check", "fund-quote", "verify", "watch", "log", "blackbox"]);
 
 export const USAGE = `accord <command> [--network testnet] [--factory <id>] [--as buyer|vendor|authority|agent|keeper] [--json] [--rpc <url>]
 
@@ -666,6 +746,8 @@ export const USAGE = `accord <command> [--network testnet] [--factory <id>] [--a
   fund-quote --agreement <a> [--from base|eth|arb|sol]        (NEAR Intents 1Click, dry quote)
   receipt build --agreement <a> (--tx <hash> [--receipt <id> --log <n>] | --all [--limit <n>]) [--out <file>] [--archival-rpc <url>]
   receipt verify <file> [--trust-head <block hash>]... [--trust-producers <hash>]...   (offline: no RPC, no factory)
+  blackbox build --agreement <a> [--out <file>] [--limit <n>] [--app <url>] [--no-log] [--archival-rpc <url>]
+  blackbox verify <file> [--trust-head <block hash>]... [--trust-producers <hash>]...  (a Black Box recording, offline)
   sealed-check --agreement <a>                                (--as buyer|vendor)
   watch --agreement <a> [--interval <s>] [--count <n>]
   log verify <file> [--log <name>] [--trust-key <k>] [--require-signatures] [--notary <id> --account <a>]

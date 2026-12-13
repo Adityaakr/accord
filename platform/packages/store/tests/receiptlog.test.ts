@@ -69,6 +69,26 @@ describe("receipt log (file store)", () => {
     expect(await s.receipts.sealConfig("service:agent#config", "params", { preflight: "on" }, actor)).not.toBeNull();
   });
 
+  it("cuts an agreement's Black Box slice: its own records and the services' configuration, never another org's", async () => {
+    const { segment, gap } = await s.receipts.segmentFor("a1.test");
+    expect(gap).toBeNull();
+    const all = await s.receipts.list();
+    expect(segment).toMatchObject({ log: "accord-ops", from: 0, links: all.map(() => expect.any(Object)) });
+    const refs = segment!.entries.map((e) => e.record.ref);
+    expect(refs.filter((r) => r.startsWith("agent_action:") || r.startsWith("inbox:"))).toHaveLength(3);
+    expect(refs.filter((r) => r === "service:agent#config")).toHaveLength(2);
+    expect(refs.some((r) => r.startsWith("org:"))).toBe(false);
+    const { verifyRecording } = await import("@accord/sdk");
+    const report = verifyRecording({ schema: "accord.blackbox.v1", subject: { agreement: "a1.test", network: "testnet" }, recorded_at: "", receipts: [], log: segment, gaps: [] });
+    expect(report.problems).toEqual([]);
+    expect(report.counts).toEqual({ pass: 0, fail: 0, not_checked: 5 });
+    expect((await s.receipts.segmentFor("a2.test")).segment).toBeNull();
+    // a configuration too far back is left out, and the gap says so
+    const capped = await s.receipts.segmentFor("a1.test", { maxLinks: 2 });
+    expect(capped.segment).toBeNull();
+    expect(capped.gap).toMatch(/more than 2 entries/);
+  });
+
   it("verifies the whole log, and finds an edit made to the file behind its back", async () => {
     const before = await s.receipts.verify();
     expect(before).toMatchObject({ ok: true, domains: { binding: "pass", signature: "pass", chain: "pass", anchor: "pending" } });

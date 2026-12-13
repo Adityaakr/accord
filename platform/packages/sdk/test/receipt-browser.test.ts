@@ -17,9 +17,9 @@ const noNearApiJs: Plugin = {
   },
 };
 
-async function bundle(): Promise<string> {
+async function bundle(from = entry): Promise<string> {
   const out = await build({
-    entryPoints: [entry],
+    entryPoints: [from],
     bundle: true,
     platform: "browser",
     format: "iife",
@@ -47,5 +47,17 @@ describe("@accord/sdk/receipt in the browser", () => {
       r.record.chain.block_height += 1;
       expect(verifyReceipt(r).ok, `${file} altered`).toBe(false);
     }
+  }, 30_000);
+});
+
+describe("@accord/sdk/blackbox in the browser", () => {
+  it("bundles without near-api-js and checks a recording without Node's globals", async () => {
+    const code = await bundle(fileURLToPath(new URL("../src/blackbox.ts", import.meta.url)));
+    const { verifyRecording } = load(code) as unknown as { verifyRecording: (f: unknown) => { ok: boolean; counts: { pass: number } } };
+    const receipt = JSON.parse(sample("a6-negotiation.receipt.json"));
+    const file = { schema: "accord.blackbox.v1", subject: { agreement: "a6.accord-v2.testnet", network: "testnet" }, recorded_at: "", receipts: [receipt], log: null, gaps: [] };
+    expect(verifyRecording(file)).toMatchObject({ ok: true, counts: { pass: 1 } });
+    receipt.record.data.item = 2;
+    expect(verifyRecording(file).ok).toBe(false);
   }, 30_000);
 });

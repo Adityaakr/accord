@@ -25,5 +25,7 @@ export * from "./receiptbuild.js";
 export * from "./pq.js";
 export * from "./nep413.js";
 export * from "./receiptlog.js";
+export * from "./receiptkey.js";
+export * from "./blackbox.js";
 export * from "./notary.js";
 export * from "./inference.js";

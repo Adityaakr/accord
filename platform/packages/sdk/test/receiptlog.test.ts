@@ -2,9 +2,10 @@
 import { describe, expect, it } from "vitest";
 import { KeyPair } from "near-api-js";
 import {
-  LOG_GENESIS, chainEntry, commitValue, configChange, logReceipt, receiptKey, sealRecord, verifyChain, verifyLogReceipt,
+  LOG_GENESIS, chainEntry, commitValue, configChange, logReceipt, sealRecord, verifyChain, verifyLogReceipt,
   type ActionRecord, type LogEntry, type LogRecord,
 } from "../src/receiptlog.js";
+import { receiptKey } from "../src/receiptkey.js";
 
 const key = receiptKey(KeyPair.fromRandom("ed25519").toString());
 const other = receiptKey(KeyPair.fromRandom("ed25519").toString());

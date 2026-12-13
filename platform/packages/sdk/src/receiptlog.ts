@@ -5,11 +5,12 @@
 // log no longer reaches the head the chain recorded at that sequence number.
 //
 // Pure: no network, no storage. `@accord/store` keeps the entries (Postgres, or the JSON file) and the services seal
-// into it; the verifier here runs offline over an exported log or one receipt.
+// into it; the verifier here runs offline over an exported log or one receipt. Browser-safe (no near-api-js): the
+// Black Box page checks a recording's log entries with it (`blackbox.ts`); the sealer's key is in `receiptkey.ts`.
 
 import { ed25519 } from "@noble/curves/ed25519";
 import { bytesToHex, randomBytes, utf8ToBytes } from "@noble/hashes/utils";
-import { KeyPair, baseDecode, type KeyPairString } from "near-api-js";
+import { base58Decode } from "./base58.js";
 import { fromBase64, toBase64 } from "./bytes.js";
 import { jcsSha256 } from "./hash.js";
 
@@ -136,12 +137,6 @@ export interface ReceiptKey {
   sign(message: Uint8Array): Uint8Array;
 }
 
-export function receiptKey(secret: string): ReceiptKey {
-  const kp = KeyPair.fromString(secret.trim() as KeyPairString);
-  if (!kp.getPublicKey().toString().startsWith("ed25519:")) throw new Error("a receipt key is an ed25519 key");
-  return { publicKey: kp.getPublicKey().toString(), sign: (m) => kp.sign(m).signature };
-}
-
 export function sealRecord(record: LogRecord, key?: ReceiptKey | null): SealedRecord {
   if (!RECORD_SCHEMAS.includes(record.schema)) throw new Error(`unknown record schema ${String(record.schema)}`);
   const binding_hash = bindingHash(record);
@@ -162,7 +157,7 @@ export function chainEntry(log: string, head: Pick<LogEntry, "seq" | "entry_hash
 export function verifySignature(binding: string, sig: ReceiptSignature): boolean {
   try {
     if (sig.alg !== "ed25519" || !sig.public_key.startsWith("ed25519:")) return false;
-    return ed25519.verify(fromBase64(sig.value), utf8ToBytes(signatureMessage(binding)), baseDecode(sig.public_key.slice(8)));
+    return ed25519.verify(fromBase64(sig.value), utf8ToBytes(signatureMessage(binding)), base58Decode(sig.public_key.slice(8)));
   } catch {
     return false;
   }

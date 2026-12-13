@@ -22,6 +22,10 @@
     "./receipt": {
       "types": "./dist/receipt.d.ts",
       "default": "./dist/receipt.js"
+    },
+    "./blackbox": {
+      "types": "./dist/blackbox.d.ts",
+      "default": "./dist/blackbox.js"
     }
   },
   "files": [
