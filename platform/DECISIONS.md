@@ -1205,6 +1205,6 @@ Not fixed and stated: the relayer and the agent service each keep their own nonc
     opened `a151.accord-v2.testnet` (release 7) at `20 s`, sealed, approved, paid item 1 with no click at `138 s`,
     refused a redirect `ERR_PAYEE_MISMATCH` at `190 s`, revoked at `203 s` and finished at `249 s`, the faucet getting
     back `2.191` NEAR and `68.00` tUSDC. `make verify DEAL=a151.accord-v2.testnet` prints `verify: 7 checks ok`.
-- **accord-usdc.testnet: not redeployed.** It runs the same factory code (`ES9rwM2J…`), but its full-access key
-  (`ed25519:9HEqAiv…`) was not in the working copy's `.env` or the local NEAR credentials. Running the same command
-  with `ACCORD_FACTORY=accord-usdc.testnet` and its key brings it to the same code.
+- **accord-usdc.testnet: not redeployed, awaiting the owner's key.** It keeps the earlier factory code (`ES9rwM2J…`),
+  so its owner calls there still emit no `current_release_set` or `config_set` event. Once the owner runs the same
+  command with `ACCORD_FACTORY=accord-usdc.testnet` and that factory's key, it has the same code.
