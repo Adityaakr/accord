@@ -15,17 +15,16 @@ export function demoEvidence(agreement: string, item: number, origin: string): D
   return { hash: demoDelivery(agreement, item).hash, uri: `${origin}${withBase(demoDeliveryPath(agreement, item))}` };
 }
 
-/** The room's delivery page for an item: the default URI a vendor starts from. */
-export function deliveryPageUrl(agreement: string, item: number, origin: string): string {
-  return `${origin}${withBase(`/deliveries/${agreement}/${item}`)}`;
-}
 
 /** sha256 of the deliverable's exact bytes, as 64 lowercase hex characters. */
 export function fileEvidenceHash(bytes: Uint8Array): string {
   return sha256Hex(bytes);
 }
 
-/** Why a URI cannot be submitted, or null: an http(s) URL of at most MAX_URI characters. */
+/** This app's delivery routes (with or without its base path), which serve only the demo vendor's document. */
+const APP_DELIVERY_PATH = /^(\/app)?(\/api)?\/deliveries\/[^/]+\/[^/]+\/?$/;
+
+/** Why a URI cannot be submitted, or null: an http(s) URL of at most MAX_URI characters, not this app's delivery route. */
 export function uriProblem(uri: string): string | null {
   const u = uri.trim();
   if (!u) return "Give the URI where the buyer can fetch the file.";
@@ -37,5 +36,6 @@ export function uriProblem(uri: string): string | null {
     return "The URI is not a URL.";
   }
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "The URI must start with https:// or http://.";
+  if (APP_DELIVERY_PATH.test(parsed.pathname)) return "Give the address where the buyer can fetch this file; this app does not host vendor files.";
   return null;
 }

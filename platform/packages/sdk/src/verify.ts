@@ -169,9 +169,8 @@ export async function verify(
   const local = outText ? (JSON.parse(outText) as { model?: { local?: string } }).model?.local : undefined;
   if (local) add("model", "not_checked", `no model ran: ${local} (local node)`);
   else {
-    const recorded = outText ? ((JSON.parse(outText) as { responses?: unknown[] }).responses ?? []).length : 0;
     const ran = runSigners(outText);
-    add(...(await modelCheck(a.model, opts.nonce ?? bytesToHex(randomBytes(32)), opts.nearAiKey, opts.modelProof, ran, recorded > 0 && ran.length === 0)));
+    add(...(await modelCheck(a.model, opts.nonce ?? bytesToHex(randomBytes(32)), opts.nearAiKey, opts.modelProof, ran.signers, !ran.all)));
   }
 
   // payee: the current recipient's chain of approvals, and its proof signed by the release's Payee key.
@@ -223,14 +222,12 @@ const NEAR_AI = "https://cloud-api.near.ai/v1";
  * The keys that signed the negotiating run's model responses, recovered from each EIP-191 signature over the text
  * NEAR AI signs (`<model>:<request_hash>:<response_hash>`), not read from the recorded `signer` field.
  */
-export function runSigners(outText: string | null): string[] {
-  if (!outText) return [];
+export function runSigners(outText: string | null): { signers: string[]; all: boolean } {
+  if (!outText) return { signers: [], all: true };
   const out = JSON.parse(outText) as { model?: { id?: string }; responses?: ResponseRecord[] };
   const model = out.model?.id ?? "";
-  return [...new Set((out.responses ?? []).flatMap((r) => {
-    const a = typeof r.signature === "string" ? recoverEip191(responseText(model, r), r.signature) : null;
-    return a ? [a] : [];
-  }))];
+  const recovered = (out.responses ?? []).map((r) => (typeof r.signature === "string" ? recoverEip191(responseText(model, r), r.signature) : null));
+  return { signers: [...new Set(recovered.filter((a): a is string => a !== null))], all: recovered.every((a) => a !== null) };
 }
 
 /** A `terms` outcome's hash recomputed from its terms (sha256 over JCS, as the contract does) and the agreement's. */
@@ -288,7 +285,7 @@ async function modelCheck(model: string, nonce: string, key?: string, proof?: Mo
     // Tie the run to what was just verified: every key that signed the run's responses is a key verified now.
     const short = (s: string) => `${s.slice(0, 6)}…${s.slice(-4)}`;
     const unknown = ran.filter((s) => !p.signers.includes(s));
-    if (unrecovered) return ["model", "partial", `${head} · ${p.detail} · the run's response signatures do not recover, so the run is not tied to a key verified here (sealed check)`];
+    if (unrecovered) return ["model", "partial", `${head} · ${p.detail} · not every response signature recovers, so the run is not tied to a key verified here (sealed check)`];
     if (ran.length === 0) return ["model", "ok", `${head} · ${p.detail} · no negotiation outcome yet, so no run to tie to it`];
     if (unknown.length) return ["model", "partial", `${head} · ${p.detail} · the run's responses were signed by ${unknown.map(short).join(", ")}, which is not a key in today's report (keys ${p.signers.map(short).join(", ") || "none"}): the hardware behind the run's key is not checked here; the run's own attestation is bound in the signed outcome (sealed check)`];
     return ["model", "ok", `${head} · ${p.detail} · the run's responses were signed by ${ran.map(short).join(", ")} (recovered from their signatures), a key verified here · the report is the model as served now; the run's own attestation is bound in the signed outcome (sealed check)`];

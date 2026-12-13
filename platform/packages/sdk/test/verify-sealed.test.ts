@@ -14,7 +14,7 @@ describe("sealed check on a6's signed outcome", () => {
     const out = await a6Outcome();
     expect(sealedTerms(out, out.terms_hash as string)).toEqual({ ok: true, detail: "terms hash recomputed" });
     expect(sealedResponses(out)).toEqual({ ok: true, detail: "4 model responses recovered to verified keys" });
-    expect(runSigners(JSON.stringify(out))).toEqual(["0x3b753b4406613c5e70ae640508632b600424fa0c"]);
+    expect(runSigners(JSON.stringify(out))).toEqual({ signers: ["0x3b753b4406613c5e70ae640508632b600424fa0c"], all: true });
   });
 
   it("fails on changed terms, a terms hash the agreement does not hold, a forged response or an unverified key", async () => {
@@ -29,5 +29,15 @@ describe("sealed check on a6's signed outcome", () => {
     expect(sealedResponses(noGpu).detail).toMatch(/not a key the enclave verified/);
     expect(sealedResponses({ ...out, responses: [] }).ok).toBe(false);
     expect(sealedResponses({ outcome: "no_deal", model: {}, responses: [] }).ok).toBe(true);
+  });
+
+  it("names a run where one response signature does not recover, though the others do", async () => {
+    const out = await a6Outcome() as Record<string, unknown> & { responses: { signature?: string }[] };
+    out.responses[1]!.signature = "0x" + "00".repeat(65);
+    const r = runSigners(JSON.stringify(out));
+    expect(r.signers).toEqual(["0x3b753b4406613c5e70ae640508632b600424fa0c"]);
+    expect(r.all).toBe(false);
+    delete out.responses[1]!.signature;
+    expect(runSigners(JSON.stringify(out)).all).toBe(false);
   });
 });

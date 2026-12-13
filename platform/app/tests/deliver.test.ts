@@ -2,7 +2,7 @@
 // sha256 of the vendor's own file, with a URI the contract accepts.
 import { describe, expect, it } from "vitest";
 import { demoDelivery, sha256Hex } from "@accord/sdk";
-import { demoEvidence, deliveryPageUrl, fileEvidenceHash, MAX_URI, uriProblem } from "../src/lib/deliver";
+import { demoEvidence, fileEvidenceHash, MAX_URI, uriProblem } from "../src/lib/deliver";
 
 const AG = "a106.accord-v2.testnet";
 const ORIGIN = "https://accordweb-production.up.railway.app";
@@ -20,11 +20,13 @@ describe("deliver evidence", () => {
     expect(fileEvidenceHash(bytes)).toMatch(/^[0-9a-f]{64}$/);
     expect(fileEvidenceHash(new Uint8Array([1]))).not.toBe(fileEvidenceHash(new Uint8Array([2])));
   });
-  it("prefills the room's delivery page under the base path", () => {
-    expect(deliveryPageUrl(AG, 0, ORIGIN)).toBe(`${ORIGIN}/app/deliveries/${AG}/0`);
+  it("refuses this app's delivery routes, which serve only the demo document, for a vendor's own file", () => {
+    for (const u of [`${ORIGIN}/app/deliveries/${AG}/0`, `${ORIGIN}/deliveries/${AG}/0`, `${ORIGIN}/app/api/deliveries/a7.accord-v2.testnet/3`, demoEvidence(AG, 2, ORIGIN).uri]) {
+      expect(uriProblem(u), u).toMatch(/this app does not host vendor files/);
+    }
   });
   it("accepts an http(s) URL the contract takes and says why it would not", () => {
-    expect(uriProblem(deliveryPageUrl(AG, 0, ORIGIN))).toBeNull();
+    expect(uriProblem("https://files.vendor.example/deliveries/item-0.pdf")).toBeNull();
     expect(uriProblem("")).toMatch(/Give the URI/);
     expect(uriProblem("not a url")).toMatch(/not a URL/);
     expect(uriProblem("ftp://x.example/f")).toMatch(/https:\/\//);

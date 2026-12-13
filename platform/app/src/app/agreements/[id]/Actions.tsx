@@ -18,7 +18,7 @@ import { agreementClient, errorText, txLine } from "@/components/me/client";
 import { can, useOrg, type Capability } from "@/components/org/OrgProvider";
 import styles from "./actions.module.css";
 import { withBase } from "@/lib/basePath";
-import { deliveryPageUrl, demoEvidence, fileEvidenceHash, uriProblem } from "@/lib/deliver";
+import { demoEvidence, fileEvidenceHash, uriProblem } from "@/lib/deliver";
 import { TxLink } from "@/components/TxLink";
 import Link from "next/link";
 
@@ -160,7 +160,7 @@ export function Actions({
               const e = demoEvidence(a.account, it.id, location.origin);
               return client.submitDelivery(it.id, e.hash, e.uri);
             })} />
-          : <DeliverItem busy={busy} agreement={a.account} item={it.id}
+          : <DeliverItem busy={busy} item={it.id}
               onSubmit={(hash, uri) => run(`Deliver item ${it.id}`, () => client.submitDelivery(it.id, hash, uri))} />);
       }
       for (const it of items.filter((i) => (i.status === "Eligible" || i.status === "Reserved") && i.eligible_at && now >= i.eligible_at + a.params.claim_delay_secs)) {
@@ -244,7 +244,7 @@ function ProposeRecipient({ busy, domain, onSubmit }: { busy: string | null; dom
 }
 
 /** The vendor's deliverable: a file hashed in this browser (sha256 of its bytes) and the URI the buyer fetches it from. */
-function DeliverItem({ busy, agreement, item, onSubmit }: { busy: string | null; agreement: string; item: number; onSubmit: (hash: string, uri: string) => void }) {
+function DeliverItem({ busy, item, onSubmit }: { busy: string | null; item: number; onSubmit: (hash: string, uri: string) => void }) {
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState<{ name: string; hash: string } | null>(null);
   const [reading, setReading] = useState(false);
@@ -253,7 +253,7 @@ function DeliverItem({ busy, agreement, item, onSubmit }: { busy: string | null;
   if (!open) {
     return (
       <button type="button" className={styles.btn} disabled={busy !== null}
-        onClick={() => { setUri(deliveryPageUrl(agreement, item, location.origin)); setOpen(true); }}>{label}</button>
+        onClick={() => setOpen(true)}>{label}</button>
     );
   }
   async function choose(f: File | undefined) {

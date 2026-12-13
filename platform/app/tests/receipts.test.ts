@@ -39,6 +39,8 @@ describe("checking a receipt file in the browser", () => {
   it("says plainly when the file is not JSON or holds nothing", () => {
     expect(checkReceiptText("{not json")).toEqual({ ok: false, error: "The file is not JSON." });
     expect(checkReceiptText("[]")).toEqual({ ok: false, error: "The file holds no receipts." });
+    const many = checkReceiptText(JSON.stringify(Array.from({ length: 1001 }, () => ({}))));
+    expect(many).toMatchObject({ ok: false, error: expect.stringMatching(/1001 receipts in one file, more than 1000/) });
   });
   it("fails a JSON file that is not a receipt, on every domain it names", () => {
     const c = checkReceiptText(JSON.stringify({ hello: "world" }));

@@ -28,7 +28,12 @@ export function checkReceiptText(text: string): FileCheck {
     return { ok: false, error: "The file is not JSON." };
   }
   if (!parsed || typeof parsed !== "object") return { ok: false, error: "The file is not a receipt." };
-  const receipts = receiptsIn(parsed);
+  let receipts: ReturnType<typeof receiptsIn>;
+  try {
+    receipts = receiptsIn(parsed);
+  } catch (e) {
+    return { ok: false, error: `The file is not checked: ${(e as Error).message}.` };
+  }
   if (receipts.length === 0) return { ok: false, error: "The file holds no receipts." };
   return { ok: true, verdicts: receipts.map((r) => verifyReceipt(r)) };
 }

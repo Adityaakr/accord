@@ -64,7 +64,7 @@ A receipt carries only what the chain already shows: commitments and hashes, nev
 | `enclave` | The quote's measurement pinned, the key derived from it | The output's key is the job key the agreement's release names, from that release's `pubkey` run of the named wasm | The key matches and the output is about this agreement and this event (`terms_hash` and `transcript_hash`, the payee's account and domain, the observation's period and slot) |
 | `anchor` | OpenTimestamps in Bitcoin, about hourly | The NEAR block that commits the event, final under the head | The block's height and time come from the proven header |
 
-`ok` is `binding`, `inclusion` and `witnesses` passing with `signature`, `attestation` and `enclave` not failing. A receipt whose head has no producers, or whose approvals do not verify, is not `ok` unless you pinned that head. `anchor` does not decide `ok`, as in CooL.
+`ok` is `binding`, `inclusion` and `witnesses` passing with `signature`, `attestation` and `enclave` not failing. A receipt whose head has no producers is not `ok` unless you pinned that head; one whose approvals do not verify is never `ok`, pinned or not. `anchor` does not decide `ok`, as in CooL.
 
 ## Limits
 
