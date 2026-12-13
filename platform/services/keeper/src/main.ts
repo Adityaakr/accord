@@ -1,7 +1,7 @@
 // The keeper (ARCHITECTURE.md section 10): liveness, not authority. Every method it calls is open to anyone, so if it
 // is down a party can call them from the app. It holds no secret that affects an outcome.
 
-import { Accord, KeySigner, OPS_LOG, checkpointLog, isRpcBusy, type AgreementView, type AgreementClient, type TableQueue } from "@accord/sdk";
+import { Accord, KeySigner, OPS_LOG, checkpointLog, isRpcBusy, readCheckpoint, type AgreementView, type AgreementClient, type TableQueue } from "@accord/sdk";
 import { beat, receipts } from "@accord/store";
 import { LogCheckpointer } from "./checkpoint.js";
 import { serviceConfig } from "../../agent/src/config.js";
@@ -101,6 +101,7 @@ async function main() {
     ? new LogCheckpointer(OPS_LOG, everySecs * 1000, {
       head: (log) => receipts.head(log),
       last: async (log) => (await receipts.checkpoints(log)).at(-1) ?? null,
+      onChain: (log) => readCheckpoint(accord.chain, notary, signer.accountId, log),
       checkpoint: (c) => checkpointLog(signer, notary, c),
       record: (c) => receipts.recordCheckpoint(c),
     })

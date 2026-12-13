@@ -71,13 +71,23 @@ function checkpointRow(r: Record<string, unknown>): LogCheckpoint {
   return { log: String(r.log), seq: Number(r.seq), head: String(r.head), contract: String(r.contract), tx: String(r.tx), ...(r.block == null ? {} : { block: Number(r.block) }) };
 }
 
-/** The sealer's key from ACCORD_RECEIPT_KEY (`ed25519:…`), read once; without it entries are chained but unsigned. */
+/**
+ * The sealer's key from ACCORD_RECEIPT_KEY (`ed25519:…`); without it entries are chained but unsigned. The process's
+ * own key is read once, when the store loads: a malformed one is reported then and entries go unsigned, so sealing
+ * never fails an action over it.
+ */
 let envKey: ReceiptKey | null | undefined;
 export function receiptKeyFromEnv(env: Record<string, string | undefined> = process.env): ReceiptKey | null {
-  if (envKey !== undefined && env === process.env) return envKey;
-  const k = env.ACCORD_RECEIPT_KEY?.trim() ? receiptKey(env.ACCORD_RECEIPT_KEY) : null;
-  if (env === process.env) envKey = k;
-  return k;
+  if (env !== process.env) return env.ACCORD_RECEIPT_KEY?.trim() ? receiptKey(env.ACCORD_RECEIPT_KEY) : null;
+  if (envKey === undefined) {
+    try {
+      envKey = env.ACCORD_RECEIPT_KEY?.trim() ? receiptKey(env.ACCORD_RECEIPT_KEY) : null;
+    } catch {
+      envKey = null;
+      console.error("receipts: ACCORD_RECEIPT_KEY is not an ed25519 key; entries are chained but unsigned");
+    }
+  }
+  return envKey;
 }
 
 export function receiptLogStore(b: ReceiptLogBackend) {
@@ -116,6 +126,19 @@ export function receiptLogStore(b: ReceiptLogBackend) {
         list.push(out);
       });
       return out!;
+    },
+
+    /**
+     * Appends like `append` for a record of something already done: a failure is logged and gives null, so sealing
+     * never fails or undoes the action it records.
+     */
+    async seal(record: LogRecord, o: { log?: string; key?: ReceiptKey | null } = {}): Promise<LogEntry | null> {
+      try {
+        return await store.append(record, o);
+      } catch (e) {
+        console.error(`receipts: ${record.ref} not sealed: ${e instanceof Error ? e.message : String(e)}`);
+        return null;
+      }
     },
 
     /** Entries of `log` in order, from `from`, at most `limit`. */

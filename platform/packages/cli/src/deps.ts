@@ -4,7 +4,7 @@ import { writeFile, readFile } from "node:fs/promises";
 import { quoteProof } from "@accord/sdk/node";
 import { KeyPair } from "near-api-js";
 import {
-  Accord, KeySigner, ReceiptBuilder, TGAS, deriveDocKey, preflight, readCheckpoint, sealedCheck, verify, type Network,
+  Accord, KeySigner, ReceiptBuilder, TGAS, deriveDocKey, preflight, readCheckpoints, sealedCheck, verify, type Network,
 } from "@accord/sdk";
 import type { Deps } from "./commands.js";
 import type { Env, Identity } from "./env.js";
@@ -86,7 +86,7 @@ export function realDeps(o: RealDepsOptions): Deps {
       if (e.code === "EEXIST") throw new Error(`${path} already exists; not overwritten`);
       throw e;
     }),
-    readCheckpoint: (notary, account, log) => readCheckpoint(base.chain, notary, account, log),
+    readCheckpoints: (notary, account, log) => readCheckpoints(base.chain, notary, account, log),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   };
 }

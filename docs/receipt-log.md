@@ -29,13 +29,13 @@ From `platform/`, with `DATABASE_URL` set (or the local JSON store):
 make receipt-log
 ```
 
-prints `binding`, `signature`, `chain` and `anchor` and ends `receipt-log: ok · <n> entries · head <hash>…`. With `ACCORD_NOTARY` and `KEEPER_ACCOUNT` set it also reads the head the notary holds. `OUT=ops.jsonl make receipt-log` exports the log; anyone can then check it offline:
+prints `binding`, `signature`, `chain` and `anchor` and ends `receipt-log: ok · <n> entries · head <hash>…`. With `ACCORD_NOTARY` and `KEEPER_ACCOUNT` set it also reads every checkpoint the notary holds for the keeper. `OUT=ops.jsonl make receipt-log` exports the log; anyone can then check it offline:
 
 ```bash
 accord log verify ops.jsonl --trust-key ed25519:<sealer key> --notary <notary account> --account <keeper account>
 ```
 
-An edited record fails `binding` at its position; a removed, inserted or reordered entry fails `chain`; a log rewritten from the first entry fails `anchor` at the first checkpoint it no longer reaches.
+An edited record fails `binding` at its position; a removed, inserted or reordered entry fails `chain`; a log rewritten from the first entry fails `anchor` at the first checkpoint it no longer reaches. The notary keeps every checkpoint and both commands check the log against all of them, so a rewrite that a later checkpoint then covered still fails at the older ones.
 
 ## Limits
 

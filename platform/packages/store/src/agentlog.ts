@@ -61,7 +61,7 @@ function row(r: Record<string, unknown>): AgentActionRecord {
 
 export function agentLog(b: AgentLogBackend) {
   const sealIntent = async (id: string, agreement: string, trigger: AgentTrigger, instruction: string, intent: AgentActionRecord["intent"]) => {
-    await b.receipts?.append({
+    await b.receipts?.seal({
       schema: "accord.action.v1", kind: "agent.intent", ref: `agent_action:${id}`,
       data: { agreement, trigger, instruction, intent },
       actor: { service: "app", account: agreement }, at: new Date().toISOString(),
@@ -114,7 +114,7 @@ export function agentLog(b: AgentLogBackend) {
         });
       }
       if (agreement === undefined) return false;
-      await b.receipts?.append({
+      await b.receipts?.seal({
         schema: "accord.action.v1", kind: "agent.outcome", ref: `agent_action:${id}`,
         data: { agreement, outcome: f.outcome, code: f.code ?? null, tx_hash: f.tx_hash ?? null },
         actor: { service: "app", account: agreement }, at: new Date().toISOString(),

@@ -7,8 +7,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import { KeyPair } from "near-api-js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { ActionRecord, PreflightResult } from "@accord/sdk";
-import { FileReceiptLog, receiptLogFromEnv } from "../src/receipts.js";
+import { jcsSha256, type ActionRecord, type PreflightResult } from "@accord/sdk";
+import { FileReceiptLog, receiptLogFromEnv, toolCallRecord } from "../src/receipts.js";
 import { buildServer } from "../src/server.js";
 import type { McpDeps } from "../src/tools.js";
 
@@ -71,5 +71,18 @@ describe("MCP receipt log", () => {
     lines.splice(4, 1);
     writeFileSync(file, lines.join("\n") + "\n");
     expect(new FileReceiptLog(file, null).verify().domains.chain).toBe("fail");
+  });
+
+  it("carries no unsalted hash of a mandate or a sealed bid, and keeps the hash of a payment's public inputs", () => {
+    const actor = { service: "mcp" };
+    const mandate = { agreement: AGREEMENT, mandate: { role: "buyer", max_price: "120", instructions: "never above 120" } };
+    const sealed = JSON.stringify(toolCallRecord("accord_seal_mandate", "principal", mandate, { value: { txHash: "TXM" } }, actor, null));
+    expect(sealed).not.toContain(jcsSha256(mandate));
+    expect(sealed).not.toContain(jcsSha256(mandate.mandate));
+    expect(sealed).not.toContain("args_hash");
+    const bid = { job: 1, price: "90", agent: "me" };
+    expect(JSON.stringify(toolCallRecord("accord_tender_bid", "bidder", bid, {}, actor, null))).not.toContain(jcsSha256(bid));
+    const pay = { agreement: AGREEMENT, item: 1, amount: "5", recipient: "v.testnet" };
+    expect((toolCallRecord("accord_pay", "agent", pay, {}, actor, null) as ActionRecord).data).toMatchObject({ args_hash: jcsSha256(pay) });
   });
 });

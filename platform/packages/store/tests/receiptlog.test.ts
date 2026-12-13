@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { KeyPair } from "near-api-js";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi, type MockInstance } from "vitest";
 
 const key = KeyPair.fromRandom("ed25519").toString();
 
@@ -82,6 +82,54 @@ describe("receipt log (file store)", () => {
     const after = await s.receipts.verify();
     expect(after.ok).toBe(false);
     expect(after.problems[0]).toMatchObject({ seq: 1, domain: "binding" });
+  });
+});
+
+describe("a receipt that cannot be sealed (file store)", () => {
+  let s: typeof import("../src/index.js");
+  const dir = mkdtempSync(path.join(tmpdir(), "accord-receipts-fail-"));
+  let errors: MockInstance<typeof console.error>;
+  beforeAll(async () => {
+    delete process.env.DATABASE_URL;
+    process.env.ACCORD_STORE_FILE = path.join(dir, "store.json");
+    process.env.ACCORD_RECEIPT_KEY = "ed25519:not-a-key";
+    errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.resetModules();
+    s = await import("../src/index.js");
+  });
+  afterAll(() => {
+    errors.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+    delete process.env.ACCORD_RECEIPT_KEY;
+  });
+
+  it("reports a malformed ACCORD_RECEIPT_KEY once at start-up and still chains entries, unsigned", async () => {
+    expect(errors.mock.calls.filter((c) => String(c[0]).includes("ACCORD_RECEIPT_KEY"))).toHaveLength(1);
+    const e = await s.receipts.append({ schema: "accord.action.v1", kind: "t", ref: "r", data: 1, actor: { service: "t" }, at: "x" });
+    expect(e.sig).toBeNull();
+    expect(errors.mock.calls.filter((c) => String(c[0]).includes("ACCORD_RECEIPT_KEY"))).toHaveLength(1);
+  });
+
+  it("keeps the committed action's normal result when the append fails", async () => {
+    const append = vi.spyOn(s.receipts, "append").mockRejectedValue(new Error("disk full"));
+    try {
+      const id = await s.agentActions.begin({ agreement: "a2.test", trigger: "pay", instruction: "pay item 1", intent: { item: 1, amount: "5", recipient: "r.testnet" } });
+      expect(await s.agentActions.finish(id, { outcome: "sent", tx_hash: "TX1" })).toBe(true);
+      expect((await s.agentActions.list("a2.test"))[0]).toMatchObject({ id, outcome: "sent", tx_hash: "TX1" });
+
+      const m = await s.addMessage({ visitor_hash: "v", sender: "x", subject: "s", body: "b", agreement: "a2.test" });
+      expect(await s.markProcessed(m, "sent", null, "TX2")).toBe(true);
+
+      const o = await s.org.create("Acme", "acme-fail.example.com", "alice.testnet");
+      const inv = await s.org.invite(o.id, "viewer", "alice.testnet", { email: "bob@acme.com" });
+      await s.org.acceptInvite(inv.token, "bob.testnet");
+      await s.org.setRole(o.id, "bob.testnet", "approver", "alice.testnet");
+      expect((await s.org.membership("bob.testnet"))?.member.role).toBe("approver");
+      expect(append).toHaveBeenCalled();
+      expect(await s.receipts.list()).toHaveLength(1);
+    } finally {
+      append.mockRestore();
+    }
   });
 });
 

@@ -65,6 +65,47 @@ export interface RelayPolicy {
   height: bigint;
   /** The tender board: its buyer's link_agreement (no deposit) is carried, nothing else on it. */
   board?: string;
+  /** What is carried on each kind of receiver; RELAY_RULES unless given. */
+  rules?: RelayRules;
+}
+
+/** One kind of receiver: the methods carried there ("any" but `except`) and the deposit a call may attach, in yoctoNEAR. */
+export interface CarryRule {
+  methods: readonly string[] | "any";
+  except: readonly string[];
+  min_deposit: bigint;
+  max_deposit: bigint;
+}
+
+export interface RelayRules {
+  factory: CarryRule;
+  agreement: CarryRule;
+  board: CarryRule;
+  /** A token transfer is carried only into an agreement of the token's own factory. */
+  token: CarryRule & { into: "own-factory-agreement" };
+}
+
+/**
+ * The relayer's carry rules: `rejectDelegate` enforces exactly these and `relayPolicyRecord` seals exactly these. The
+ * relayer pays any NEAR a delegate attaches (NEP-366), so no call attaches more than 1 yoctoNEAR, and it never carries
+ * act: the contract identifies the agent by the signing key, and a relayer's key would stand in for it.
+ */
+export const RELAY_RULES: RelayRules = {
+  factory: { methods: ["create_agreement"], except: [], min_deposit: 0n, max_deposit: 1n },
+  agreement: { methods: "any", except: ["act"], min_deposit: 0n, max_deposit: 1n },
+  board: { methods: ["link_agreement"], except: [], min_deposit: 0n, max_deposit: 0n },
+  token: { methods: ["ft_transfer_call"], except: [], min_deposit: 1n, max_deposit: 1n, into: "own-factory-agreement" },
+};
+
+/** Why `rule` refuses a call of `method` attaching `deposit` on the receiver it covers (`where`), or null. */
+function carryRefusal(rule: CarryRule, method: string, deposit: bigint, where: string): string | null {
+  if (rule.except.includes(method)) return `the relayer never carries ${method}; the agent signs it with its own key`;
+  if (rule.methods !== "any" && !rule.methods.includes(method)) return `the relayer carries ${rule.methods.join(", ")} only on ${where}`;
+  if (deposit >= rule.min_deposit && deposit <= rule.max_deposit) return null;
+  if (rule.max_deposit === 0n) return `${method} attaches no NEAR`;
+  if (rule.min_deposit === rule.max_deposit) return `${method} takes exactly ${rule.max_deposit} yoctoNEAR`;
+  if (deposit > rule.max_deposit) return `the relayer attaches at most ${rule.max_deposit} yoctoNEAR; sign a call that attaches NEAR in your wallet`;
+  return `${method} takes at least ${rule.min_deposit} yoctoNEAR`;
 }
 
 /** Every pair the policy allows, the default first. */
@@ -95,28 +136,15 @@ export function rejectDelegate(d: DecodedDelegate, p: RelayPolicy): string | nul
   if (!call || Object.keys(da.actions[0] ?? {}).length !== 1) return "the relayer carries function calls only";
   if (call.gas <= 0n || call.gas > MAX_GAS) return "the call asks for more gas than the relayer pays";
 
+  const rules = p.rules ?? RELAY_RULES;
   const pairs = policyPairs(p);
-  if (pairs.some((x) => x.factory === da.receiverId)) {
-    if (call.methodName !== "create_agreement") return "the relayer carries create_agreement only on the factory";
-    // NEP-366: the relayer, not the sender, pays any NEAR attached inside the delegate. Accord pays gas only.
-    if (call.deposit > 1n) return "the relayer attaches at most 1 yoctoNEAR; sign a call that attaches NEAR in your wallet";
-    return null;
-  }
-  if (pairs.some((x) => agreementPattern(x.factory).test(da.receiverId))) {
-    // never relay act: the contract identifies the agent by the signing key, and a relayer's key would stand in for it
-    if (call.methodName === "act") return "the relayer never carries act; the agent signs it with its own key";
-    if (call.deposit > 1n) return "the relayer attaches at most 1 yoctoNEAR; sign a call that attaches NEAR in your wallet";
-    return null;
-  }
-  if (p.board && da.receiverId === p.board) {
-    if (call.methodName !== "link_agreement") return "the relayer carries link_agreement only on the tender board";
-    if (call.deposit !== 0n) return "link_agreement attaches no NEAR";
-    return null;
-  }
+  if (pairs.some((x) => x.factory === da.receiverId)) return carryRefusal(rules.factory, call.methodName, call.deposit, "the factory");
+  if (pairs.some((x) => agreementPattern(x.factory).test(da.receiverId))) return carryRefusal(rules.agreement, call.methodName, call.deposit, "an agreement");
+  if (p.board && da.receiverId === p.board) return carryRefusal(rules.board, call.methodName, call.deposit, "the tender board");
   const own = pairs.filter((x) => x.token === da.receiverId);
   if (own.length) {
-    if (call.methodName !== "ft_transfer_call") return "the relayer carries ft_transfer_call only on the token";
-    if (call.deposit !== 1n) return "ft_transfer_call takes exactly 1 yoctoNEAR";
+    const why = carryRefusal(rules.token, call.methodName, call.deposit, "the token");
+    if (why) return why;
     const args = jsonArgs(call.args);
     const into = typeof args?.receiver_id === "string" ? args.receiver_id : null;
     if (!into || !own.some((x) => agreementPattern(x.factory).test(into))) {
@@ -132,10 +160,12 @@ export function rejectDelegate(d: DecodedDelegate, p: RelayPolicy): string | nul
 
 /**
  * What the relayer will carry, as data: sealed into the receipt log as `service:relayer#policy` whenever it changes
- * (./relay.ts), so a change to who the relayer pays gas for is on the record. It states the rules `rejectDelegate`
- * applies; change both together.
+ * (./relay.ts), so a change to who the relayer pays gas for is on the record. `carries` is the rules table
+ * `rejectDelegate` enforces, written out as JSON.
  */
 export function relayPolicyRecord(p: Omit<RelayPolicy, "height">, relayer: { account: string; public_key: string }) {
+  const rules = p.rules ?? RELAY_RULES;
+  const rule = (r: CarryRule) => ({ methods: r.methods, except: r.except, min_deposit_yocto: r.min_deposit.toString(), max_deposit_yocto: r.max_deposit.toString() });
   return {
     relayer,
     pairs: policyPairs({ ...p, height: 0n }),
@@ -143,12 +173,7 @@ export function relayPolicyRecord(p: Omit<RelayPolicy, "height">, relayer: { acc
     max_gas: MAX_GAS.toString(),
     max_ahead_blocks: MAX_AHEAD.toString(),
     one_call_per_delegate: true,
-    carries: {
-      factory: { methods: ["create_agreement"], max_deposit_yocto: "1" },
-      agreement: { methods: "any except act", max_deposit_yocto: "1" },
-      board: { methods: ["link_agreement"], max_deposit_yocto: "0" },
-      token: { methods: ["ft_transfer_call"], deposit_yocto: "1", receiver: "an agreement of the token's own factory" },
-    },
+    carries: { factory: rule(rules.factory), agreement: rule(rules.agreement), board: rule(rules.board), token: { ...rule(rules.token), into: rules.token.into } },
   };
 }
 

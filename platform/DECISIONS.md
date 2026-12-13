@@ -1238,15 +1238,25 @@ Not fixed and stated: the relayer and the agent service each keep their own nonc
   A Merkle log (RFC 6962) would give logarithmic proofs; it is not needed at this size.
 - **A notary contract, not a memo.** NEAR transactions carry no memo, and a function call to a contract that does
   not exist fails. `contracts/notary` is keyless and ownerless: each account checkpoints its own logs, a checkpoint
-  must move forward, and a second head at a held position is kept as a `log_fork` event, never stored. The keeper
-  sends a checkpoint at most every `RECEIPT_CHECKPOINT_SECS` and only when the log grew. Deploying it is a testnet
+  must move forward, and a second head at the newest position is kept as a `log_fork` event, never stored. It keeps
+  every checkpoint, not only the newest (`get_checkpoints` pages them), and verifiers check the log against all of
+  them: a store operator who rewrites old entries and lets the keeper checkpoint the rewritten head still fails at the
+  older checkpoints. Each checkpoint pays its own storage. The keeper sends a checkpoint at most every
+  `RECEIPT_CHECKPOINT_SECS`, failed attempts included, and only when the log grew past the newer of its own record
+  and the notary's view. Deploying it is a testnet
   step for the operator (`make deploy-notary`); until then entries read `anchor: pending`.
 - **Write-once rows.** Postgres triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` on the log and its checkpoints, any
   update or delete of `org_audit`, any update of a finished `agent_actions` row and of a processed inbox message. The
   receipt log is the record of truth; the rows stay for the app's queries.
 - **What a record may hold.** Hashes, account ids, public keys, outcomes, public configuration. Never a mandate, a
   prompt or answer text, a key, a visitor's message or an email address (sealed as `email_sha256`), so the log adds no
-  path around claims 1 and 5.
+  path around claims 1 and 5. A plain hash of a low-entropy private input can be brute-forced, so MCP records hash
+  only the agent's payment inputs (public once `act` runs), never a mandate or a sealed bid price.
+- **Sealing never fails the action.** A record is sealed after the row it describes is committed; if sealing fails
+  the failure is logged and the caller gets its normal result. `ACCORD_RECEIPT_KEY` is read once when the store
+  loads: a malformed key is reported then and entries are chained unsigned.
+- **The relayer's rules are one table.** `RELAY_RULES` (app `server/delegate.ts`) is what `rejectDelegate` enforces
+  and what `service:relayer#policy` seals, so a change to what the relayer carries changes the sealed record.
 - **Limits.** The log proves that what was sealed has not changed since it was checkpointed. It does not prove a
   service sealed everything it did or ran the configuration it sealed; entries after the newest checkpoint can be
   rewritten by whoever runs the store (they read `pending`); the sealing key is a server key, not an enclave key; and

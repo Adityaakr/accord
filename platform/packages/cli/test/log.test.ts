@@ -1,4 +1,4 @@
-// `accord log verify` (src/commands.ts): a receipt log checked offline, and against the notary's checkpoint.
+// `accord log verify` (src/commands.ts): a receipt log checked offline, and against every checkpoint the notary holds.
 import { describe, expect, it } from "vitest";
 import { KeyPair } from "near-api-js";
 import { chainEntry, receiptKey, sealRecord, type LogCheckpoint, type LogEntry } from "@accord/sdk";
@@ -14,12 +14,12 @@ function log(n: number, edit = -1): LogEntry[] {
   return out;
 }
 
-async function cli(argv: string[], files: Record<string, string>, checkpoint: LogCheckpoint | null = null) {
+async function cli(argv: string[], files: Record<string, string>, checkpoints: LogCheckpoint[] = []) {
   const out: string[] = [];
   const err: string[] = [];
   const factory: DepsFactory = () => ({
     readText: async (p: string) => files[p] ?? "",
-    readCheckpoint: async () => checkpoint,
+    readCheckpoints: async () => checkpoints,
   }) as unknown as Deps;
   const code = await run(argv, { NEAR_NETWORK: "testnet" }, { stdout: (t) => out.push(t), stderr: (t) => err.push(t) }, factory);
   return { code, out: out.join("\n"), err: err.join("\n") };
@@ -38,7 +38,7 @@ describe("accord log verify", () => {
 
   it("passes against the notary's checkpoint at the head", async () => {
     const cp = { log: "accord-ops", seq: 3, head: entries[3]!.entry_hash, contract: "notary.testnet" };
-    const r = await cli(["log", "verify", "ops.jsonl", "--notary", "notary.testnet", "--account", "keeper.testnet", "--json"], { "ops.jsonl": jsonl }, cp);
+    const r = await cli(["log", "verify", "ops.jsonl", "--notary", "notary.testnet", "--account", "keeper.testnet", "--json"], { "ops.jsonl": jsonl }, [cp]);
     expect(r.code).toBe(0);
     expect(JSON.parse(r.out).domains.anchor).toBe("pass");
   });
@@ -56,9 +56,24 @@ describe("accord log verify", () => {
     // re-sealed and re-chained from genesis with entry 1 changed: its own chain is whole, the checkpoint is not reached
     const other = log(4, 1);
     const cp = { log: "accord-ops", seq: 3, head: entries[3]!.entry_hash };
-    const r = await cli(["log", "verify", "x.jsonl", "--notary", "n.testnet", "--account", "k.testnet"], { "x.jsonl": other.map((e) => JSON.stringify(e)).join("\n") }, cp);
+    const r = await cli(["log", "verify", "x.jsonl", "--notary", "n.testnet", "--account", "k.testnet"], { "x.jsonl": other.map((e) => JSON.stringify(e)).join("\n") }, [cp]);
     expect(r.code).toBe(1);
     expect(r.out).toMatch(/chain +pass/);
     expect(r.out).toContain("it was rewritten");
+  });
+
+  it("fails a log rewritten before an older checkpoint even when it reaches the newest one", async () => {
+    // the operator rewrote entry 1 and the keeper then checkpointed the rewritten head: only the older checkpoint shows it
+    const rewritten = log(6, 1);
+    const older = { log: "accord-ops", seq: 3, head: entries[3]!.entry_hash, contract: "notary.testnet" };
+    const newest = { log: "accord-ops", seq: 5, head: rewritten[5]!.entry_hash, contract: "notary.testnet" };
+    const file = { "x.jsonl": rewritten.map((e) => JSON.stringify(e)).join("\n") };
+    const argv = ["log", "verify", "x.jsonl", "--notary", "notary.testnet", "--account", "keeper.testnet", "--json"];
+    expect(JSON.parse((await cli(argv, file, [newest])).out).domains.anchor).toBe("pass");
+    const r = await cli(argv, file, [older, newest]);
+    expect(r.code).toBe(1);
+    const j = JSON.parse(r.out) as { domains: { anchor: string; chain: string }; problems: { seq: number; domain: string }[] };
+    expect(j.domains).toMatchObject({ anchor: "fail", chain: "pass" });
+    expect(j.problems).toContainEqual(expect.objectContaining({ seq: 3, domain: "anchor" }));
   });
 });

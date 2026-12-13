@@ -129,7 +129,7 @@ export function orgs(b: Backend) {
       b.mutate((raw) => { t(raw).audit.push({ id, org_id: orgId, at, actor, action, detail }); });
     }
     const role = roleChange(actor, action, detail);
-    await b.receipts?.append(role
+    await b.receipts?.seal(role
       ? {
         schema: "accord.change.v1", kind: "agent-permission", ref: `org:${orgId}#member:${role.account}`,
         before_hash: role.before === null ? null : commitValue({ role: role.before }), after_hash: commitValue({ role: role.after }),

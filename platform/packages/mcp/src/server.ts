@@ -39,7 +39,7 @@ export function buildServer(deps: McpDeps, flags: EnvFlags, secrets: readonly st
 async function sealCall(deps: McpDeps, tool: ToolDef, args: Record<string, unknown>, outcome: { value?: unknown; error?: string }, secrets: readonly string[]) {
   if (!deps.receiptLog || tool.needs === "nothing") return;
   try {
-    await deps.receiptLog.append(toolCallRecord(tool.name, args, outcome, deps.receiptLog.actor, deps.receiptLog.model));
+    await deps.receiptLog.append(toolCallRecord(tool.name, tool.needs, args, outcome, deps.receiptLog.actor, deps.receiptLog.model));
   } catch (e) {
     process.stderr.write(`receipt not sealed for ${tool.name}: ${redact(e instanceof Error ? e.message : String(e), secrets)}\n`);
   }

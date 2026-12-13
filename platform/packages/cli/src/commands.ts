@@ -39,8 +39,8 @@ export interface Deps {
   writeSecretFile(path: string, content: string): Promise<void>;
   readText(path: string): Promise<string>;
   sleep(ms: number): Promise<void>;
-  /** The newest head a notary contract holds for `account`'s log (`accord log verify --notary`). */
-  readCheckpoint?(notary: string, account: string, log: string): Promise<LogCheckpoint | null>;
+  /** Every head a notary contract holds for `account`'s log, oldest first (`accord log verify --notary`). */
+  readCheckpoints?(notary: string, account: string, log: string): Promise<LogCheckpoint[]>;
   /** NEAR Intents 1Click dry quotes (the SDK's fundingQuotes); injected in tests. */
   fundingQuotes?: typeof fundingQuotes;
   /** An `accord.receipt.v1` builder over an archival RPC (the SDK's ReceiptBuilder); `receipt build` only. */
@@ -475,7 +475,7 @@ const verifyCmd: Handler = async (ctx) => {
 
 /**
  * `accord log verify <file>`: a receipt log (INTERFACES.md 15a) checked offline, as JSON lines or one JSON array of
- * entries; with `--notary <id> --account <a>` also against the head that account checkpointed on NEAR.
+ * entries; with `--notary <id> --account <a>` also against every head that account checkpointed on NEAR.
  */
 const logCmd: Handler = async (ctx) => {
   const [sub, file] = ctx.rest;
@@ -485,12 +485,11 @@ const logCmd: Handler = async (ctx) => {
   const name = flagString(ctx.args, "log") ?? all[0]?.log ?? "";
   const entries = all.filter((e) => e.log === name);
   const notary = flagString(ctx.args, "notary");
-  const checkpoints: LogCheckpoint[] = [];
+  let checkpoints: LogCheckpoint[] = [];
   if (notary) {
     const account = requireFlag(ctx.args, "account");
-    if (!ctx.deps.readCheckpoint) throw new Error("reading the notary needs the network");
-    const c = await ctx.deps.readCheckpoint(notary, account, name);
-    if (c) checkpoints.push(c);
+    if (!ctx.deps.readCheckpoints) throw new Error("reading the notary needs the network");
+    checkpoints = await ctx.deps.readCheckpoints(notary, account, name);
   }
   const trust = flagString(ctx.args, "trust-key");
   const r = verifyChain(entries, { checkpoints, trustedKeys: trust ? trust.split(",") : [], requireSignatures: flagBool(ctx.args, "require-signatures") });
@@ -670,7 +669,7 @@ export const USAGE = `accord <command> [--network testnet] [--factory <id>] [--a
   sealed-check --agreement <a>                                (--as buyer|vendor)
   watch --agreement <a> [--interval <s>] [--count <n>]
   log verify <file> [--log <name>] [--trust-key <k>] [--require-signatures] [--notary <id> --account <a>]
-                                                              (a receipt log, offline; anchored against the notary's checkpoint)
+                                                              (a receipt log, offline; anchored against the notary's checkpoints)
   recycle [--token <id>] [--to <account>] [--amount <x>]      (signs as RECIPIENT_ACCOUNT)
   tender list | show <job> | key | link <account> | bid <job> --price <USDC> --agent <label> [--account <you.testnet>] [--wait] [--deliver <cmd>]
          | reveal <job> | award <job> | work <job> --deliver <cmd>
