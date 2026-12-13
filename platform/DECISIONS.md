@@ -1303,6 +1303,15 @@ Not fixed and stated: the relayer and the agent service each keep their own nonc
   - `model … · the run's evidence file not checked: the evidence store has no file 29ed8605eee3… · ok`;
   - `verify: 6 checks ok · 1 not checked` (`payee` not checked: no recipient yet).
 
+  The hosted "Try a deal" ran on release 8 the same day: `platform/app/e2e/try-without-wallet.mjs` against `https://useaccord.tech/app` opened `a153.accord-v2.testnet` and ran it end to end in `4:21`:
+  - sealed, approved and funded;
+  - the recipient proven by the release 8 Payee;
+  - the agent paid with no click (`11.00 tUSDC`, `53 s` after it started);
+  - a redirect refused `ERR_PAYEE_MISMATCH`;
+  - the key revoked and the room closed (`+2.099` NEAR and `+68.00 tUSDC` back to the faucet).
+
+  `make verify DEAL=a153.accord-v2.testnet` printed `payee     halcyon-mm.testnet · proof useaccord.tech signed by the release's payee key · ML-DSA-65 co-signature verifies under the pinned key · authority approved · buyer accepted · active · ok` and `verify: 7 checks ok`.
+
   The evidence store is part of this change and is not on the hosted app until it reaches `main` and Railway redeploys. Until then every release 8 run's upload is refused (`404`) and its evidence is lost. `a152`'s file was not kept, and `verify` says so instead of reading `ok`.
 - **Not done.**
   - **`accord-usdc.testnet` stays on release 7.** Its owner key is not on the machine that cut this release, so its agreements keep release 7's code and jobs. Release 8's builds can be published there later with `RELEASE_FROM=accord-v2.testnet`, as for release 7.

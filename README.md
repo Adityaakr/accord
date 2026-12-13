@@ -75,7 +75,7 @@ Each agreement keeps the release it was created on; `make verify` reads the rele
 | 5, current on both factories from 10 Nov 2026 | `ECgsrZwy…` | `64a354a0…` · `b5a0c473…` · `0dcc55e8…` (the reviewed builds) | `a65`, `a70`, `a82.accord-v2.testnet` |
 | 6, current on `accord-v2.testnet` from 14 Nov 2026 | `ECgsrZwy…` | `4312ad08…` (one model key on several instances) · `b5a0c473…` · `0dcc55e8…` | `a84`, `a91.accord-v2.testnet` |
 | 7, current on both factories from 23 Nov 2026 (still on `accord-usdc.testnet`) | `HTzLMKPJ…` (deposits that hold OutLayer's stored output) | `76f11310…` · `12b7f0e9…` · `9e54b086…` (RPC fallbacks off the deprecated near.org hosts) | `a104`, `a106`, `a107.accord-v2.testnet` |
-| 8, current on `accord-v2.testnet` since 13 Dec 2026 | `5mrq8QVs…` (an outcome from another model is refused; events name what changed) | `0a4bd4e3…` (the run's evidence file, NVIDIA's token checked) · `a59d266d…` · `ac7a9db3…` (ML-DSA-65 co-signatures) | `a152.accord-v2.testnet` |
+| 8, current on `accord-v2.testnet` since 13 Dec 2026 | `5mrq8QVs…` (an outcome from another model is refused; events name what changed) | `0a4bd4e3…` (the run's evidence file, NVIDIA's token checked) · `a59d266d…` · `ac7a9db3…` (ML-DSA-65 co-signatures) | `a152`, `a153.accord-v2.testnet` |
 
 Release 8 (`platform/DECISIONS.md` section 42):
 
