@@ -128,13 +128,14 @@ export const ACTIVITY_TX_LIMIT = 200;
 /** The agreement's events from the app's `GET /api/agreements/<agreement>/activity` answer, or why they cannot be
  *  taken as the agreement's whole history. */
 export function activityEvents(status: number, body: unknown): { events: ChainEvent[] } | { eventsUnread: string } {
-  const b = (isObj(body) ? body : {}) as { entries?: unknown; complete?: unknown; error?: unknown };
+  const b = (isObj(body) ? body : {}) as { entries?: unknown; complete?: unknown; capped?: unknown; error?: unknown };
   if (status !== 200) return { eventsUnread: `the app answered ${status || "nothing"}${typeof b.error === "string" && b.error ? `: ${b.error}` : ""}` };
   if (!Array.isArray(b.entries)) return { eventsUnread: "the app did not list the agreement's events" };
   if (b.complete !== true) return { eventsUnread: "the app could not read every transaction of the agreement" };
   const list = b.entries as { tx?: unknown; event?: unknown; key?: unknown }[];
   if (!list.every((e) => isObj(e) && typeof e.tx === "string" && typeof e.event === "string")) return { eventsUnread: "the app's event list does not name each event's transaction and event" };
   const txs = new Set(list.map((e) => e.tx as string)).size;
+  if (b.capped === true) return { eventsUnread: `the app lists at most ${ACTIVITY_TX_LIMIT} transactions and reached that limit for this agreement, so the list may be cut short` };
   if (txs >= ACTIVITY_TX_LIMIT) return { eventsUnread: `the app lists at most ${ACTIVITY_TX_LIMIT} transactions and this agreement has ${txs}, so the list may be cut short` };
   return {
     events: list.map((e) => {

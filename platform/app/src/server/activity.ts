@@ -89,15 +89,16 @@ export async function accountTxs(account: string): Promise<{ txs: RawTx[]; compl
   const listed = await listTxs(account);
   if (!listed) return null;
   const txs = await loadDetails(account, listed);
-  return { txs, complete: txs.length === listed.length && listed.length < ACTIVITY_TX_LIMIT };
+  return { txs, complete: txs.length === listed.length };
 }
 
-export interface RoomActivity { entries: ActivityEntry[]; complete: boolean; source: string }
+/** `capped`: the listing reached ACTIVITY_TX_LIMIT, so older transactions may be missing from it for good. */
+export interface RoomActivity { entries: ActivityEntry[]; complete: boolean; capped: boolean; source: string }
 
 /** Every Accord event in the room, newest first. `complete` is false when some transactions could not be read. */
 export async function roomActivity(p: Parties): Promise<RoomActivity | null> {
   const listed = await listTxs(p.agreement);
   if (!listed) return null;
   const raws = await loadDetails(p.agreement, listed);
-  return { entries: timeline(raws, p), complete: raws.length === listed.length && listed.length < ACTIVITY_TX_LIMIT, source: txApi() ?? "" };
+  return { entries: timeline(raws, p), complete: raws.length === listed.length, capped: listed.length >= ACTIVITY_TX_LIMIT, source: txApi() ?? "" };
 }

@@ -301,7 +301,9 @@ describe("verifyRecording", () => {
     const r = verifyWith(recording(), { trustedKeys: [key.publicKey], ...notaryRead({ seq: 5, head: log[5]!.entry_hash }), ...capped });
     expect(r.completeness.status).toBe("not checked");
     expect(r.status).toBe("not checked");
-    const under = activityEvents(200, { complete: true, entries: entries.slice(2) });
+    // the app says its listing reached the limit, though only one transaction has an Accord event
+    expect(activityEvents(200, { complete: true, capped: true, entries: entries.slice(-1) })).toEqual({ eventsUnread: "the app lists at most 200 transactions and reached that limit for this agreement, so the list may be cut short" });
+    const under = activityEvents(200, { complete: true, capped: false, entries: entries.slice(2) });
     expect("events" in under && under.events.length).toBe(199);
   });
 
