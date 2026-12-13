@@ -25,7 +25,8 @@ if (exists) {
 } else {
   const r = await factory.signAndSendTransaction({
     receiverId: NOTARY,
-    actions: [actions.createAccount(), actions.transfer(1_000_000_000_000_000_000_000_000n), actions.deployContract(code)],
+    // 2 NEAR: the code's storage stake (about 1.35 NEAR for 134 KB) plus margin; each checkpoint pays its own storage
+    actions: [actions.createAccount(), actions.transfer(2_000_000_000_000_000_000_000_000n), actions.deployContract(code)],
     waitUntil: "FINAL",
   });
   console.log(`deploy-notary: ${NOTARY} created with no access key, tx ${(r as { transaction: { hash: string } }).transaction.hash}`);

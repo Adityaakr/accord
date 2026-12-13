@@ -188,6 +188,7 @@ export const ACCOUNTS = [
   { role: "Circle USDC agreement: funded 14.00, paid 5.00, redirect refused, revoked (9 Nov 2026, release 3; make verify DEAL=a1.accord-usdc.testnet)", account: "a1.accord-usdc.testnet" },
   { role: "Circle USDC on testnet (NEP-141, 6 decimals; faucet.circle.com)", account: "3e2210e1184b45b64c8a434c0a7e7b23cc04ea7eb7a6c3c32520d03d4afcb8af" },
   { role: "Relayer", account: "relay.accord-v2.testnet" },
+  { role: "Receipt-log notary (no access key; the keeper checkpoints the receipt log's head here)", account: "notary.accord-v2.testnet" },
   { role: "OutLayer", account: "outlayer.testnet" },
   { role: "Demo vendor (Accord's own account)", account: "halcyon-demo.testnet" },
   { role: "Demo vendor's settlement authority", account: "halcyon-auth.testnet" },

@@ -798,7 +798,7 @@ The rules are in `contracts/tender-board/RULES.md`, and the design in DECISIONS.
 | `ACCORD_PRINCIPAL_KEY`, `ACCORD_PRINCIPAL_ACCOUNT` | MCP | Optional principal tools |
 | `KEEPER_ACCOUNT`, `KEEPER_KEY` | keeper | |
 | `ACCORD_RECEIPT_KEY` | app, agent, keeper, MCP | Optional ed25519 key (`ed25519:…`) that signs receipt-log entries (section 15a); without it entries are chained but unsigned (the MCP server then signs with `ACCORD_AGENT_KEY`) |
-| `ACCORD_NOTARY`, `RECEIPT_CHECKPOINT_SECS` (default `600`) | keeper, `make receipt-log`, `make deploy-notary` | The notary contract the keeper checkpoints the receipt log on; unset: no checkpoints |
+| `ACCORD_NOTARY`, `RECEIPT_CHECKPOINT_SECS` (default `600`) | keeper, `make receipt-log`, `make deploy-notary` | The notary contract the keeper checkpoints the receipt log on (testnet: `notary.accord-v2.testnet`); unset: no checkpoints |
 | `ACCORD_RECEIPT_LOG`, `ACCORD_AGENT_MODEL` | MCP | A JSONL file the MCP server seals its tool configuration and signing tool calls into; the model driving the agent, recorded in each call's record |
 | `OUTLAYER_API_URL` (`https://testnet-api.outlayer.ai`), `OUTLAYER_PAYMENT_KEY`, `OUTLAYER_OWNER` | keeper, scripts | Observer polls through the HTTPS API |
 | `NEARAI_API_KEY` | agent (`llm` planner), app (verify relay), scripts | The Sealed Table's own key is an OutLayer secret, not an env var |
