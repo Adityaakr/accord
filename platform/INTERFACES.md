@@ -472,6 +472,8 @@ create table faucet_grants (day date not null, kind text not null check (kind in
                             -- (subject '<salted sha256>:<account>'), at most FAUCET_PER_IP_PER_DAY (default 10) a day
 ```
 
+The receipt log's tables (`receipt_log`, `receipt_checkpoints`) and the triggers that make `org_audit` append-only and `agent_actions` and processed `inbox_messages` write-once are in section 15a. The store creates the schema under an advisory lock, so services starting together on a fresh database do not collide.
+
 ## 10. Make targets and the lines they print
 
 Every target prints a block that starts with `accord <target> · <agreement>` and ends with a summary line. Values in angle brackets are real values at run time; everything else is literal. The README quotes these blocks from a real run. Demo agreements add `· demo timings` to the first line.
@@ -671,7 +673,7 @@ Run `npx @accord/mcp` (stdio) or `npx @accord/mcp --http 8787`; with no variable
 
 ## 13. CLI (`accord`)
 
-`accord <command> [--network testnet] [--factory <id>] [--as buyer|vendor|authority|agent|keeper] [--json]`. Commands: `create`, `seal`, `negotiate`, `approve`, `fund`, `recipient propose|approve|accept|activate|cancel`, `deliver`, `accept`, `dispute`, `agent install|revoke`, `pay`, `exception request|approve|reject`, `period resolve`, `claim`, `close`, `withdraw`, `show`, `refusals`, `receipts`, `check <account>` (preflight), `verify`, `receipt build|verify` (build `accord.receipt.v1` files from an archival RPC; verify one with no network and no factory, exit `0` only when every receipt is ok), `sealed-check`, `watch`, `recycle` (sends the recipient's test USDC back to the buyer between rehearsals). `--as` picks the key from `.env`. The make targets call the CLI.
+`accord <command> [--network testnet] [--factory <id>] [--as buyer|vendor|authority|agent|keeper] [--json]`. Commands: `create`, `seal`, `negotiate`, `approve`, `fund`, `recipient propose|approve|accept|activate|cancel`, `deliver`, `accept`, `dispute`, `agent install|revoke`, `pay`, `exception request|approve|reject`, `period resolve`, `claim`, `close`, `withdraw`, `show`, `refusals`, `receipts`, `check <account>` (preflight), `verify`, `receipt build|verify` (build `accord.receipt.v1` files from an archival RPC; verify one with no network and no factory, exit `0` only when every receipt is ok), `sealed-check`, `watch`, `recycle` (sends the recipient's test USDC back to the buyer between rehearsals), `log verify <file>` (a receipt log, section 15a). `--as` picks the key from `.env`. The make targets call the CLI.
 
 ## 14. App routes and HTTP API
 
@@ -763,6 +765,9 @@ The rules are in `contracts/tender-board/RULES.md`, and the design in DECISIONS.
 | `TRY_MAX_ROOMS_PER_DAY` (default `2`), `TRY_MAX_MESSAGES_PER_HOUR` (default `120`), `TRY_AGREEMENT` (optional) | agent, app | The room caps; `TRY_AGREEMENT` pins `/try` and the agent to one agreement, for a local recording run |
 | `ACCORD_PRINCIPAL_KEY`, `ACCORD_PRINCIPAL_ACCOUNT` | MCP | Optional principal tools |
 | `KEEPER_ACCOUNT`, `KEEPER_KEY` | keeper | |
+| `ACCORD_RECEIPT_KEY` | app, agent, keeper, MCP | Optional ed25519 key (`ed25519:…`) that signs receipt-log entries (section 15a); without it entries are chained but unsigned (the MCP server then signs with `ACCORD_AGENT_KEY`) |
+| `ACCORD_NOTARY`, `RECEIPT_CHECKPOINT_SECS` (default `600`) | keeper, `make receipt-log`, `make deploy-notary` | The notary contract the keeper checkpoints the receipt log on; unset: no checkpoints |
+| `ACCORD_RECEIPT_LOG`, `ACCORD_AGENT_MODEL` | MCP | A JSONL file the MCP server seals its tool configuration and signing tool calls into; the model driving the agent, recorded in each call's record |
 | `OUTLAYER_API_URL` (`https://testnet-api.outlayer.ai`), `OUTLAYER_PAYMENT_KEY`, `OUTLAYER_OWNER` | keeper, scripts | Observer polls through the HTTPS API |
 | `NEARAI_API_KEY` | agent (`llm` planner), app (verify relay), scripts | The Sealed Table's own key is an OutLayer secret, not an env var |
 | `DATABASE_URL` | app, agent, keeper | Postgres |
@@ -771,6 +776,41 @@ The rules are in `contracts/tender-board/RULES.md`, and the design in DECISIONS.
 | `DEMO_TIMINGS` | scripts | `on` creates agreements with `mode: "demo"` |
 
 OutLayer secrets (set with the OutLayer CLI or dashboard, never in the repository): `NEARAI_API_KEY` on the Sealed Table project, under the S1 condition; `PROTECTED_SEALED_SEED`, `PROTECTED_PAYEE_SEED`, `PROTECTED_OBSERVER_SEED`, each generated inside the TEE and bound to its release build, the first two under the S1 condition. S1 is a direct-calls-only condition (`--direct`) admitting `^a[0-9]+\.<factory>$` and `releases.<factory>`; probe 0.3 records the exact command.
+
+## 15a. Receipt log (off-chain records: configuration, model calls, agent decisions)
+
+What happens on chain already has a record anyone can check (section 16, `accord.receipt.v1`). What happens off chain did not: a service's configuration, the tender draft's model call, the demo agent's decisions, an org role change. Each is now sealed where it happens into an append-only, hash-chained log, and the log's head is checkpointed on NEAR. Code: `packages/sdk/src/receiptlog.ts` (records, chain, offline verifier), `inference.ts` (NEAR AI capture), `notary.ts` (checkpoint client), `packages/store/src/receiptlog.ts` (storage), `contracts/notary` (the anchor).
+
+**Records.** The three record schemas `accord.receipt.v1` names, for off-chain changes. Every record carries `actor: {service, account?, public_key?}` and `at` (ISO time).
+
+| Schema | Fields | Sealed by |
+| --- | --- | --- |
+| `accord.change.v1` | `kind` (`prompt`, `model`, `params`, `policy`, `dataset`, `agent-permission`, `tool`), `ref`, `before_hash` (null for the first), `after_hash` (`sha256(JCS(value))`, or `sha256(JCS({salt, value}))` with `salted: true` for private material; the salt is never logged), `after` (the value, when public) | agent (`service:agent#config`, `service:agent#planner`: the literal planner's source hash), keeper (`service:keeper#config`), relayer (`service:relayer#policy`), MCP (`mcp:<agent key>#tools`), org role changes (`org:<id>#member:<account>`, kind `agent-permission`) |
+| `accord.inference.v1` | `ref`, `provider`, `model`, `prompt_hash` (sha256 of the system prompt template), `request_hash`, `response_hash` (sha256 of the exact bytes sent and received), `provider_signature` (`{text, signature, signing_address, signing_algo}` from NEAR AI's `/v1/signature/{chat_id}`, kept only when `text` is `<model>:<request_hash>:<response_hash>`; else null) | the tender draft helper (`tender:<board>:<job>#item:<n>`) |
+| `accord.action.v1` | `kind`, `ref`, `data`, `cause?` | agent actions (`agent.intent` before signing, `agent.outcome` after, both `agent_action:<id>`), inbox decisions (`inbox.decision`, `inbox:<id>`, with `message_hash`, never the visitor's text), org audit (`org.audit`), MCP signing tool calls (`mcp.tool`, inputs as `args_hash`) |
+
+Records hold hashes, account ids, public keys and outcomes. They never hold a mandate, a prompt or answer text, a key, or an email address (an invitee's address is sealed as `email_sha256`).
+
+**Entries.** `binding_hash = "sha256:" + hex(sha256(JCS(record)))`, as in `accord.receipt.v1`. `sig` (optional) is `{alg: "ed25519", public_key: "ed25519:…", value}`: base64 ed25519 over the UTF-8 of `accord-receipt:v1:<binding_hash>`, by `ACCORD_RECEIPT_KEY` (the MCP server falls back to the agent's own key). An entry is `{log, seq, prev, record, binding_hash, sig, entry_hash}` with `seq` from `0`, `prev` the previous `entry_hash` (`"0"×64` for the first) and `entry_hash = hex(sha256(JCS({log, seq, prev, binding_hash, sig_hash})))`, `sig_hash = hex(sha256(JCS(sig)))` or null. The hash covers the signature, so stripping one breaks the chain. The hosted services share one log, `accord-ops`; the MCP server writes `accord-mcp` to its own file.
+
+**Storage.** Postgres `receipt_log (log, seq, prev, entry_hash unique, binding_hash, record jsonb, sig jsonb, stored_at, primary key (log, seq))` and `receipt_checkpoints (log, seq, head, contract, tx, block, at)`. A trigger (`accord_append_only`) refuses every `UPDATE`, `DELETE` and `TRUNCATE` on both with `ERR_APPEND_ONLY`. Appends to a log are serialised by `pg_advisory_xact_lock`. The same triggers make `org_audit` append-only (its foreign key to `orgs` is dropped, so deleting an org no longer deletes its history), `agent_actions` write-once (one update, from `sending` to its outcome) and `inbox_messages` write-once (a processed message is never changed). The local JSON file store cannot refuse an edit; there the chain shows it.
+
+**Anchor.** `contracts/notary`, a keyless account with no owner: `checkpoint(log, seq, head) -> Checkpoint{seq, head, block, at}` records the caller's newest head for `log`. `seq` must be higher than the one held (`ERR_SEQ_NOT_AFTER`); a different head at the held `seq` is kept as a `log_fork` event and not stored; `ERR_BAD_LOG` (1 to 64 of `a-z 0-9 - _ .`), `ERR_BAD_HEAD` (64 lowercase hex), `ERR_STORAGE_DEPOSIT` (the first checkpoint of a log pays its storage; the SDK attaches `0.01` NEAR, the rest is refunded). Each accepted checkpoint emits `log_checkpoint{account, log, seq, head}`. View: `get_checkpoint(account, log) -> Option<Checkpoint>`. The keeper checkpoints `accord-ops` every `RECEIPT_CHECKPOINT_SECS` (default `600`) when the log grew and `ACCORD_NOTARY` is set. `make deploy-notary` creates `notary.<factory>` with no access key (testnet only).
+
+**Verify.** `verifyChain(entries, {checkpoints, trustedKeys, requireSignatures})`, offline. Domains, with CooL's verdict words (`pass`, `fail`, `absent`, `pending`):
+
+| Domain | Passes when |
+| --- | --- |
+| `binding` | every record hashes to its `binding_hash` (an edited record fails here) |
+| `signature` | every signature verifies and, with `trustedKeys`, comes from one of them (`absent` when no entry is signed) |
+| `chain` | entries run from `0` without a gap, each `prev` is the entry before's hash and each `entry_hash` covers its entry (a removed, inserted, reordered or re-signed entry fails here) |
+| `anchor` | the log reaches every checkpoint at its `seq` (a log rewritten from genesis, or cut below a checkpoint, fails here); `pending` for entries after the newest checkpoint |
+
+`ok` is no domain `fail`. One record out of the log is `accord.receipt-log.v1`: `{entry, path, head}` where `path` lists `{binding_hash, sig_hash}` for each entry from `seq + 1` to `head.seq`; `verifyLogReceipt(r, {checkpoint})` walks it to the head (`inclusion`) and compares the head with the notary's (`anchor`).
+
+Surfaces: `make receipt-log` (from `platform/`: the store's log checked against the recorded checkpoints and, with `ACCORD_NOTARY` and `KEEPER_ACCOUNT`, the notary's; `OUT=<file>` exports JSON lines); `accord log verify <file> [--log <name>] [--trust-key <k>] [--require-signatures] [--notary <id> --account <a>]`; `ACCORD_RECEIPT_LOG=<file>` on `@accord/mcp`.
+
+Limits. The log proves what was sealed has not changed since; it does not prove a service sealed everything it did, or that a configuration it sealed is the one it ran. Between checkpoints, the store's operator can rewrite unanchored entries undetected (they read `pending`). The sealer key is a server key from `.env`, not an enclave key. A NEAR AI signature is kept as evidence; the signer is not yet checked against an attestation report for these calls.
 
 ## 16. Receipts (`accord.receipt.v1`)
 

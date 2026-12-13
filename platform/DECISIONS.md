@@ -1218,3 +1218,36 @@ Not fixed and stated: the relayer and the agent service each keep their own nonc
 - **Tighter checks in `verify`.** `sealed` now recomputes `terms_hash` from the terms (sha256 over JCS) against the output and the agreement, and recovers every model response's EIP-191 signature over `<model>:<request_hash>:<response_hash>`: each must recover to its recorded signer, a key the enclave marked TDX and GPU verified. `model` ties the run to today's report by recovered signers, not by the `signer` field. NVIDIA's NRAS verdict is now checked as a signed token: ES384 against the key its `kid` names in `https://nras.attestation.nvidia.com/.well-known/jwks.json` (a forged or unknown-key token fails the instance's GPU check); the published keys' x5c chain is not walked. `make verify DEAL=a106.accord-v2.testnet` on 13 Dec 2026: `sealed    outcome signature ok · terms hash recomputed · 4 model responses recovered to verified keys · commitments match · agreement matches · ok`, `GPU evidence accepted by NVIDIA NRAS for each (token signature checked)`, `verify: 7 checks ok`. This supersedes the limit in section 37 ("the token's signature is not checked").
 - **Buyer approvals of warned recipients.** The agent's preflight no longer believes the app's approval list: `approvalIsBuyers` checks each row's NEP-413 signature with its `public_key` and that the key is a full-access key of the buyer on chain (an unfunded implicit buyer: its id is the key). The store keeps the key and appends (`preflight_approval_log`, keyed on agreement, recipient and signature) instead of overwriting one row per recipient; rows from before have `public_key: null` and are not believed.
 - **Deliver item.** The deal room's "Deliver item" sent random bytes as `evidence_hash`. The demo room now submits the sha256 of the demo delivery document it serves (as `packages/sdk/src/delivery.ts` does); any other room hashes a file the vendor picks, in the browser (never uploaded), with a URI of at most `300` characters.
+
+## 42. A receipt log for what happens off chain (13 Dec 2026)
+
+- **Why.** Every change to an agent's authority inside an agreement is a NEAR transaction with an event, and
+  `accord.receipt.v1` (section 16) makes each one a portable file. The changes and calls that happen off chain had no
+  record anyone could check: the services' configuration (`AGENT_PREFLIGHT`, the planner, the relayer's policy, the
+  keeper's settings, the MCP server's tool set), the tender draft's NEAR AI call (hard-coded model and prompt, not
+  hashed or kept), and the rows the app keeps about agent actions, inbox decisions and org role changes, which were
+  updated in place (`agent_actions`, `inbox_messages`) or could be (`org_audit`, which also went with a deleted org).
+  Northwind Cipher's CooL seals such changes as signed receipts in a transparency log; this is Accord's own version,
+  built on what Accord already uses (JCS, sha256, ed25519, NEAR) and on none of CooL's code.
+- **Decision.** Seal at the place the change happens, into one append-only, hash-chained log per writer, and
+  checkpoint the head on NEAR. The chain shows an edited, removed, inserted or reordered entry; the checkpoint shows a
+  log rewritten from the start, because the rewritten log no longer reaches the head NEAR finalized at that sequence
+  number. NEAR's finality stands in for CooL's witnesses and its block for CooL's anchor, as in section 16.
+- **A hash chain, not a Merkle log.** One writer per log, appends serialised, and logs of thousands of entries: a chain
+  is simpler to store and to check, and one record's proof is the two hashes of each later entry up to a checkpoint.
+  A Merkle log (RFC 6962) would give logarithmic proofs; it is not needed at this size.
+- **A notary contract, not a memo.** NEAR transactions carry no memo, and a function call to a contract that does
+  not exist fails. `contracts/notary` is keyless and ownerless: each account checkpoints its own logs, a checkpoint
+  must move forward, and a second head at a held position is kept as a `log_fork` event, never stored. The keeper
+  sends a checkpoint at most every `RECEIPT_CHECKPOINT_SECS` and only when the log grew. Deploying it is a testnet
+  step for the operator (`make deploy-notary`); until then entries read `anchor: pending`.
+- **Write-once rows.** Postgres triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` on the log and its checkpoints, any
+  update or delete of `org_audit`, any update of a finished `agent_actions` row and of a processed inbox message. The
+  receipt log is the record of truth; the rows stay for the app's queries.
+- **What a record may hold.** Hashes, account ids, public keys, outcomes, public configuration. Never a mandate, a
+  prompt or answer text, a key, a visitor's message or an email address (sealed as `email_sha256`), so the log adds no
+  path around claims 1 and 5.
+- **Limits.** The log proves that what was sealed has not changed since it was checkpointed. It does not prove a
+  service sealed everything it did or ran the configuration it sealed; entries after the newest checkpoint can be
+  rewritten by whoever runs the store (they read `pending`); the sealing key is a server key, not an enclave key; and
+  NEAR AI's signature on a tender draft is kept but its signer is not yet checked against an attestation report.
