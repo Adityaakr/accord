@@ -453,11 +453,15 @@ export function receiptFile(receipts: AccordReceipt[]): AccordReceipt | ReceiptB
   return receipts.length === 1 ? receipts[0]! : { schema: RECEIPTS_BUNDLE_SCHEMA, receipts };
 }
 
-/** A file holds one receipt or a bundle (`accord.receipts.v1`, or a JSON array of receipts). */
+/**
+ * A file holds one receipt or a bundle (`accord.receipts.v1`, or a JSON array of receipts). A Black Box recording
+ * (`accord.blackbox.v1`, blackbox.ts) holds its on-chain receipts the same way; its log entries are checked by
+ * `verifyRecording`.
+ */
 export function receiptsIn(file: unknown): AccordReceipt[] {
   const f = file as { schema?: unknown; receipts?: unknown };
   const list = Array.isArray(file) ? (file as AccordReceipt[])
-    : f && f.schema === RECEIPTS_BUNDLE_SCHEMA && Array.isArray(f.receipts) ? (f.receipts as AccordReceipt[]) : [file as AccordReceipt];
+    : f && (f.schema === RECEIPTS_BUNDLE_SCHEMA || f.schema === "accord.blackbox.v1") && Array.isArray(f.receipts) ? (f.receipts as AccordReceipt[]) : [file as AccordReceipt];
   if (list.length > MAX_RECEIPTS_PER_FILE) throw new Error(`${list.length} receipts in one file, more than ${MAX_RECEIPTS_PER_FILE}`);
   return list;
 }

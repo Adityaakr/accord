@@ -46,7 +46,7 @@ Full check · make verify Recorded for a6.accord-v2.testnet
 
 Receipt checked in this browser · the file is not sent
 
-Drop a receipt file, or choose one One event of an agreement as an `accord.receipt.v1` file, from `accord receipt build` or a deal room's Receipts tab.
+Drop a receipt file, or choose one One event of an agreement as an `accord.receipt.v1` file, from `accord receipt build` or a deal room's Receipts tab, or a whole Black Box recording.
 
 Samples a13 agent key revoked a6 negotiation, all seven
 

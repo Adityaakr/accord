@@ -23,6 +23,8 @@ const Record = lazyPage(() => import("./pages/Record").then((m) => m.Record))
 const Verify = lazyPage(() => import("./pages/Verify").then((m) => m.Verify))
 const Join = lazyPage(() => import("./pages/Join").then((m) => m.Join))
 const Try = lazyPage(() => import("./pages/Try").then((m) => m.Try))
+const Blackbox = lazyPage(() => import("./pages/Blackbox").then((m) => m.Blackbox))
+const BlackboxRecording = lazyPage(() => import("./pages/BlackboxRecording").then((m) => m.BlackboxRecording))
 
 export const NOT_FOUND = NotFound
 /** The route table: path → page (a redirect has no page) */
@@ -41,6 +43,8 @@ export const ROUTE_TABLE: { path: string; page?: Page }[] = [
   { path: "/demo" },
   { path: "/record", page: Record },
   { path: "/verify", page: Verify },
+  { path: "/blackbox", page: Blackbox },
+  { path: "/blackbox/:agreement", page: BlackboxRecording },
   { path: "/join", page: Join },
   { path: "/try", page: Try },
   { path: "/sealed-table", page: SealedTable },

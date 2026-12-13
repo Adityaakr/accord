@@ -88,6 +88,10 @@ export function realDeps(o: RealDepsOptions): Deps {
       throw e;
     }),
     readCheckpoints: (notary, account, log) => readCheckpoints(base.chain, notary, account, log),
+    fetchJson: async (url) => {
+      const r = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(30_000) });
+      return { status: r.status, body: await r.json().catch(() => null) };
+    },
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   };
 }

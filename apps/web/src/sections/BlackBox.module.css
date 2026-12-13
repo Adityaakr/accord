@@ -1,0 +1,52 @@
+/* Home · Black Box: the "Live on NEAR testnet" timeline's language (LiveTestnet.module.css): one column, a head line
+   with one hairline, borderless numbered rows, mono values, teal for a pass, refusal red only for the refusal and the
+   revocation. Each row: number, the event over its time, detail and transaction, then its check result. */
+.section { align-items: center; gap: 40px; padding: 72px 0; scroll-margin-top: 40px; }
+
+.timeline { width: 100%; max-width: 760px; display: flex; flex-direction: column; gap: 18px; }
+.head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--hairline); }
+.headLabel { font-size: 13px; color: var(--text-weak); }
+.headLink { font-size: 12.5px; color: var(--text-medium); text-decoration: none; min-width: 0; overflow-wrap: anywhere; text-align: right; }
+.headLink:hover { color: var(--text-strong); }
+
+.steps { list-style: none; margin: 0; padding: 0; }
+.row { display: grid; grid-template-columns: 28px minmax(0, 1fr) 96px; align-items: center; column-gap: 16px; min-height: 52px; padding: 4px 0; }
+.num { font-size: 11.5px; color: var(--text-weak); }
+.main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.name { font-size: 15px; color: var(--text-strong); }
+.meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; font-size: 11.5px; color: var(--text-weak); }
+.tx { color: var(--teal); text-decoration: none; }
+.tx:hover { text-decoration: underline; text-underline-offset: 3px; }
+.tx:focus { outline: none; }
+.tx:focus-visible { outline: 2px solid rgba(var(--ink-rgb), 0.5); outline-offset: 3px; border-radius: 3px; }
+.status { justify-self: end; font-size: 12px; white-space: nowrap; color: var(--text-weak); }
+.ok { color: var(--teal); }
+.refused { color: var(--refusal); }
+.weak { color: var(--text-weak); }
+.more { margin: 0; padding-left: 44px; font-size: 13px; line-height: 1.6; color: var(--text-weak); }
+.more :global(.mono) { font-size: 12.5px; color: var(--text-medium); }
+
+.foot { width: 100%; max-width: 760px; display: flex; flex-direction: column; gap: 12px; padding-top: 20px; border-top: 1px solid var(--hairline); }
+.verify { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin: 0; font-size: 14px; color: var(--text-medium); }
+.sep { color: var(--text-weak); }
+.run { padding: 0; border: 0; background: none; font: inherit; color: var(--text-strong); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(var(--ink-rgb), 0.3); }
+.run:hover { text-decoration-color: currentColor; }
+.run:disabled { cursor: default; color: var(--text-medium); }
+.run:focus { outline: none; }
+.run:focus-visible { outline: 2px solid rgba(var(--ink-rgb), 0.5); outline-offset: 3px; border-radius: 3px; }
+.result { font-size: 12.5px; color: var(--text-medium); overflow-wrap: anywhere; }
+.footLink { color: var(--text-strong); text-decoration: none; }
+.footLink:hover { text-decoration: underline; text-underline-offset: 3px; }
+.footLink:focus { outline: none; }
+.footLink:focus-visible { outline: 2px solid rgba(var(--ink-rgb), 0.5); outline-offset: 3px; border-radius: 4px; }
+.limits { margin: 0; font-size: 13px; line-height: 1.6; color: var(--text-weak); }
+.badge { align-self: flex-start; display: inline-flex; border-radius: 6px; margin-top: 4px; }
+.badge:focus { outline: none; }
+.badge:focus-visible { outline: 2px solid rgba(var(--ink-rgb), 0.5); outline-offset: 3px; }
+
+@media (max-width: 1199.98px) { .section { padding: 72px 24px; } }
+@media (max-width: 809.98px) {
+  .section { gap: 32px; padding: 72px 16px; }
+  .row { grid-template-columns: 24px minmax(0, 1fr) 76px; column-gap: 12px; }
+  .more { padding-left: 36px; }
+}

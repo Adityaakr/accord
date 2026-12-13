@@ -1,0 +1,53 @@
+/* /blackbox and /blackbox/<agreement>: the /verify column (Verify.module.css, styles/Timeline.module.css) plus the
+   recording's own pieces: the actions row, one foldable row per entry (number, name over its time and block, status;
+   its checks inside), the badge and its snippets. Red only for a refusal, a revoked key, or a check that failed. */
+
+.sourceText { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.actions button:disabled { opacity: 0.5; cursor: default; }
+.actionLinks { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; font-size: 13px; }
+.actionLinks a:first-of-type { margin-left: 0; }
+
+.entries { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.entry { min-width: 0; }
+.day { margin: 14px 0 4px; padding-left: 44px; font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-weak); }
+.entry:first-child .day { margin-top: 0; }
+
+.fold > summary { list-style: none; cursor: pointer; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary:focus { outline: none; }
+.fold > summary:focus-visible { outline: 2px solid rgba(var(--ink-rgb), 0.5); outline-offset: 3px; border-radius: 3px; }
+.entryRow { display: grid; grid-template-columns: 28px minmax(0, 1fr) 96px; align-items: center; column-gap: 16px; min-height: 48px; padding: 6px 0; }
+.fold > summary:hover .entryName { color: var(--teal); }
+.fold[open] > summary .entryName { color: var(--text-strong); }
+.entryMain { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.entryName { font-size: 15px; color: var(--text-strong); overflow-wrap: anywhere; }
+.entryName.red, .fold[open] > summary .entryName.red { color: var(--refusal); }
+.entryMeta { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 11.5px; color: var(--text-weak); }
+.source { color: var(--text-weak); }
+.entryBody { padding: 4px 0 14px 44px; display: flex; flex-direction: column; gap: 4px; }
+.reason { margin: 0; font-size: 13px; line-height: 1.55; color: var(--text-medium); }
+.checkRow { grid-template-columns: 0 110px minmax(0, 1fr) 84px; column-gap: 12px; }
+.bodyNote { padding-left: 0; overflow-wrap: anywhere; }
+.gapRow { opacity: 0.85; }
+.gapReason { font-family: inherit; font-size: 12.5px; line-height: 1.5; }
+
+.recentName { font-size: 13px; white-space: nowrap; }
+
+.badgeRow { display: flex; align-items: center; min-height: 52px; padding-left: 44px; }
+.badgeLink { display: inline-flex; border-radius: 6px; }
+.badgeLink:focus { outline: none; }
+.badgeLink:focus-visible { outline: 2px solid rgba(var(--ink-rgb), 0.5); outline-offset: 3px; }
+.snippet { font-size: 12px; color: var(--text-medium); }
+.snippet > span:first-child { font-size: 11px; }
+
+@media (max-width: 809.98px) {
+  .day, .badgeRow { padding-left: 36px; }
+  .entryRow { grid-template-columns: 24px minmax(0, 1fr) 84px; column-gap: 12px; }
+  .entryBody { padding-left: 0; }
+  .checkRow { grid-template-columns: 0 minmax(0, 1fr) 84px; grid-template-rows: auto auto; }
+  .checkRow > :nth-child(3) { grid-column: 2 / span 2; grid-row: 2; }
+  .checkRow > :nth-child(4) { grid-column: 3; grid-row: 1; }
+  .sourceText { text-align: left; }
+}

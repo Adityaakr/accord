@@ -38,7 +38,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
       outcome: m.outcome, tx: m.tx_hash, intent: planned(m.agent_action),
     }));
     return NextResponse.json(
-      { entries: activity?.entries ?? null, complete: activity?.complete ?? false, records, messages, now: a.now },
+      { entries: activity?.entries ?? null, complete: activity?.complete ?? false, capped: activity?.capped ?? false, records, messages, now: a.now },
       { headers: { "cache-control": "no-store" } },
     );
   } catch (e) {

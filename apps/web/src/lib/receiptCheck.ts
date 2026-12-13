@@ -27,8 +27,11 @@ export function checkReceiptText(text: string): FileCheck {
   } catch (e) {
     return { ok: false, error: `The file is not checked: ${(e as Error).message}.` }
   }
-  if (receipts.length === 0) return { ok: false, error: "The file holds no receipts." }
-  return { ok: true, receipts: receipts.map((r) => ({ verdict: verifyReceipt(r), network: networkOf(r) })) }
+  const f = parsed as { schema?: unknown; subject?: { agreement?: unknown }; log?: { entries?: unknown[] } | null }
+  const recording = f.schema === "accord.blackbox.v1" && typeof f.subject?.agreement === "string"
+    ? { agreement: f.subject.agreement, logRecords: Array.isArray(f.log?.entries) ? f.log.entries.length : 0 } : undefined
+  if (receipts.length === 0) return { ok: false, error: recording ? "The recording holds no on-chain receipts; open it on /blackbox to check its log records." : "The file holds no receipts." }
+  return { ok: true, receipts: receipts.map((r) => ({ verdict: verifyReceipt(r), network: networkOf(r) })), ...(recording ? { recording } : {}) }
 }
 
 /** A chosen or dropped file: refused unread when it is too large to be a receipt. */

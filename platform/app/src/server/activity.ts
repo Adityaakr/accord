@@ -11,6 +11,7 @@ import { accord, config } from "./accord";
 import { readCache } from "./chainproxy";
 import { fromFastnear, fromRpc, timeline, type ActivityEntry, type FastnearTx, type Parties, type RawTx, type RpcTxStatus } from "@/lib/activity";
 import type { RpcResponseBody } from "./chainread";
+import { ACTIVITY_TX_LIMIT } from "@accord/sdk/blackbox";
 
 const LIST_TTL_MS = 6_000;
 const SETTLED_AFTER_NS = 600n * 1_000_000_000n;
@@ -41,7 +42,7 @@ async function listTxs(account: string): Promise<ListedTx[] | null> {
   const body = await readCache.read(
     { method: "fastnear_account_txs", params: { account_id: account } },
     async (): Promise<RpcResponseBody | null> => {
-      const r = await post<{ account_txs?: ListedTx[] }>(`${api}/v0/account`, { account_id: account, limit: 200 });
+      const r = await post<{ account_txs?: ListedTx[] }>(`${api}/v0/account`, { account_id: account, limit: ACTIVITY_TX_LIMIT });
       return r?.account_txs ? { jsonrpc: "2.0", id: "accord", result: r.account_txs } : null;
     },
     LIST_TTL_MS,
@@ -91,12 +92,13 @@ export async function accountTxs(account: string): Promise<{ txs: RawTx[]; compl
   return { txs, complete: txs.length === listed.length };
 }
 
-export interface RoomActivity { entries: ActivityEntry[]; complete: boolean; source: string }
+/** `capped`: the listing reached ACTIVITY_TX_LIMIT, so older transactions may be missing from it for good. */
+export interface RoomActivity { entries: ActivityEntry[]; complete: boolean; capped: boolean; source: string }
 
 /** Every Accord event in the room, newest first. `complete` is false when some transactions could not be read. */
 export async function roomActivity(p: Parties): Promise<RoomActivity | null> {
   const listed = await listTxs(p.agreement);
   if (!listed) return null;
   const raws = await loadDetails(p.agreement, listed);
-  return { entries: timeline(raws, p), complete: raws.length === listed.length, source: txApi() ?? "" };
+  return { entries: timeline(raws, p), complete: raws.length === listed.length, capped: listed.length >= ACTIVITY_TX_LIMIT, source: txApi() ?? "" };
 }

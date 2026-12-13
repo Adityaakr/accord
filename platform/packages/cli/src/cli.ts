@@ -69,7 +69,7 @@ export async function run(argv: readonly string[], env: Env, io: Io, makeDeps: D
       throw new Error("the CLI signs on testnet only; mainnet is read-only here");
     }
     // `receipt` needs no factory: building reads an archival RPC, and verifying reads only the file.
-    if (!g.factory && command !== "recycle" && command !== "tender" && command !== "receipt" && command !== "log") {
+    if (!g.factory && command !== "recycle" && command !== "tender" && command !== "receipt" && command !== "log" && command !== "blackbox") {
       const id = flagString(args, "agreement");
       const named = id?.match(/^a\d+\.(.+)$/);
       if (id && !named) {

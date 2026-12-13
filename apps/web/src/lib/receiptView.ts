@@ -5,7 +5,10 @@ import type { ReceiptStatus, ReceiptVerdict } from "@accord/sdk/receipt"
 
 export type Network = "testnet" | "mainnet"
 export interface CheckedReceipt { verdict: ReceiptVerdict; network: Network }
-export type FileCheck = { ok: true; receipts: CheckedReceipt[] } | { ok: false; error: string }
+/** A Black Box recording (`accord.blackbox.v1`) dropped here: its on-chain receipts are checked on this page; its agent
+ *  records from the receipt log are checked on /blackbox/<agreement>, which this names. */
+export interface RecordingNote { agreement: string; logRecords: number }
+export type FileCheck = { ok: true; receipts: CheckedReceipt[]; recording?: RecordingNote } | { ok: false; error: string }
 
 /** The two receipts this site serves as samples, built from recorded testnet answers (packages/sdk/scripts/write-sample-receipts.mjs). */
 export const SAMPLE_RECEIPTS = [

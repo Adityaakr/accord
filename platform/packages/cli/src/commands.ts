@@ -3,7 +3,8 @@
 
 import { FUNDING_SOURCES, NotAnAgreementError, fundingQuotes, guardedPay, isFundingSource, type FundingQuote, type FundingSource, pluralCount, sha256Hex, type AgreementClient, type CreateArgs, type Kind, type Mandate, type Params,
   type PreflightResult, type TxResult, type VerifyReport, formatVerdict, receiptFile, receiptsIn, verifyReceipt,
-  type ReceiptBuilder, type LogCheckpoint, type LogEntry, verifyChain } from "@accord/sdk";
+  type ReceiptBuilder, type LogCheckpoint, type LogEntry, verifyChain, BLACKBOX_SCHEMA, activityEvents, formatRecording, verifyRecording, readNotaryFor, parseNotaryPair, withCheckpoints,
+  isRecording, type BlackboxOptions, type LogSegment, type Recording } from "@accord/sdk";
 import { tender } from "./tender.js";
 import { flagBool, flagInt, flagString, flagStrings, requireFlag, toInt, type ParsedArgs } from "./args.js";
 import { DEFAULT_ALLOWANCE, parseAmount, parseNear } from "./amount.js";
@@ -47,6 +48,10 @@ export interface Deps {
   receiptBuilder?(o: { archivalRpc?: string }): ReceiptSource;
   /** Writes a new file; refuses to overwrite one that exists. */
   writeNewFile?(path: string, content: string): Promise<void>;
+  /** GETs a JSON document (`blackbox build` reads the app's log slice); injected in tests. */
+  fetchJson?(url: string): Promise<{ status: number; body: unknown }>;
+  /** The time now, ISO (a recording's `recorded_at`); injected in tests. */
+  now?(): string;
 }
 
 /** What `receipt build` uses of the SDK's ReceiptBuilder. */
@@ -639,13 +644,135 @@ const receipt: Handler = async (ctx) => {
   return 0;
 };
 
+/** Where `blackbox build` reads an agreement's receipt-log slice when `--app` and ACCORD_APP_URL are unset. */
+export const DEFAULT_APP = "https://accordweb-production.up.railway.app/app";
+
+/** The slice's notary read on chain now (never its copied checkpoints) when the pair is pinned (the hosted one, or
+ *  `--trust-notary <contract>:<account>`), or why its anchor cannot be checked. */
+const notaryRead = (ctx: Ctx, network: Recording["subject"]["network"], seg: LogSegment) =>
+  readNotaryFor(seg, network, async (contract, account, log) => {
+    if (!ctx.deps.readCheckpoints) throw new Error("reading the notary needs the network");
+    return ctx.deps.readCheckpoints(contract, account, log);
+  }, flagStrings(ctx.args, "trust-notary").flatMap((v) => v.split(",")).map(parseNotaryPair));
+
+/** The agreement's on-chain Accord events (transaction and event) from the app's timeline, for the completeness check. */
+async function chainEvents(ctx: Ctx, id: string): Promise<Pick<BlackboxOptions, "events" | "eventsUnread">> {
+  const app = (flagString(ctx.args, "app") ?? ctx.env.ACCORD_APP_URL ?? DEFAULT_APP).replace(/\/+$/, "");
+  const url = `${app}/api/agreements/${encodeURIComponent(id)}/activity`;
+  try {
+    if (!ctx.deps.fetchJson) return { eventsUnread: "reading the app is not available here" };
+    const { status, body } = await ctx.deps.fetchJson(url);
+    const a = activityEvents(status, body);
+    return "eventsUnread" in a ? { eventsUnread: `${url}: ${a.eventsUnread}` } : a;
+  } catch (e) {
+    return { eventsUnread: `${url} could not be read: ${(e as Error).message}` };
+  }
+}
+
+/**
+ * `blackbox build`: a Black Box recording (`accord.blackbox.v1`, INTERFACES.md 16a): every on-chain event of the
+ * agreement as an `accord.receipt.v1` (archival RPC, no key) and the receipt log's slice about it from the app
+ * (`GET <app>/api/blackbox/<agreement>/log`). `blackbox verify`: checks a recording, each entry `pass`, `fail` or `not
+ * checked`, the log's anchor against the checkpoints read from the notary on chain (`not checked` when it cannot be
+ * read) and its signatures against `--trust-key`; exits 1 when any entry fails.
+ */
+const blackbox: Handler = async (ctx) => {
+  const sub = pos(ctx, 0, "build|verify");
+  const trust = flagString(ctx.args, "trust-key");
+  const trustedKeys = trust ? trust.split(",") : undefined;
+  if (sub === "verify") {
+    const file = pos(ctx, 1, "file");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(await ctx.deps.readText(file));
+    } catch (e) {
+      if (e instanceof SyntaxError) throw new Error(`${file} is not JSON`);
+      throw e;
+    }
+    const opts: BlackboxOptions = { trustHeads: flagStrings(ctx.args, "trust-head"), trustProducers: flagStrings(ctx.args, "trust-producers"), trustedKeys };
+    let notaryNote: string | null = null;
+    const rec = isRecording(parsed) ? parsed : null;
+    if (rec && typeof rec.log?.log === "string" && typeof rec.subject?.network === "string") {
+      const read = await notaryRead(ctx, rec.subject.network, rec.log!);
+      if ("unread" in read) {
+        opts.unread = read.unread;
+        notaryNote = `the log's anchor is not checked: ${read.unread}`;
+      } else opts.notary = read.notary;
+    }
+    if (rec && typeof rec.subject?.agreement === "string") Object.assign(opts, await chainEvents(ctx, rec.subject.agreement));
+    const r = verifyRecording(parsed, opts);
+    if (notaryNote) r.unchecked.push(notaryNote);
+    ctx.out.block(formatRecording(r), { file, ...r });
+    return r.ok ? 0 : 1;
+  }
+  if (sub !== "build") throw new Error(`unknown: blackbox ${sub}`);
+  const id = requireFlag(ctx.args, "agreement");
+  const outPath = flagString(ctx.args, "out");
+  if (outPath !== undefined && !ctx.deps.writeNewFile) throw new Error("writing files is not available here");
+  if (!ctx.deps.receiptBuilder) throw new Error("blackbox build is not available here");
+  const network = (flagString(ctx.args, "network") ?? ctx.env.NEAR_NETWORK ?? "testnet") as Recording["subject"]["network"];
+  const archivalRpc = flagString(ctx.args, "archival-rpc") ?? (ctx.env.NEAR_ARCHIVAL_RPC_URL || undefined);
+  const receipts = await ctx.deps.receiptBuilder({ archivalRpc }).forAgreement(id, { limit: flagInt(ctx.args, "limit") });
+  const gaps: Recording["gaps"] = [];
+  let log: LogSegment | null = null;
+  let notaryOpts: Pick<BlackboxOptions, "notary" | "unread"> = {};
+  {
+    const app = (flagString(ctx.args, "app") ?? ctx.env.ACCORD_APP_URL ?? DEFAULT_APP).replace(/\/+$/, "");
+    const url = `${app}/api/blackbox/${encodeURIComponent(id)}/log`;
+    try {
+      if (!ctx.deps.fetchJson) throw new Error("reading the app is not available here");
+      const { status, body } = await ctx.deps.fetchJson(url);
+      const b = body as { segment?: LogSegment | null; gap?: string | null; error?: string } | null;
+      if (status !== 200) gaps.push({ what: "receipt log", reason: `${url} answered ${status}${b?.error ? `: ${b.error}` : ""}` });
+      else {
+        log = b?.segment ?? null;
+        if (b?.gap) gaps.push({ what: "receipt log", reason: b.gap });
+      }
+    } catch (e) {
+      gaps.push({ what: "receipt log", reason: `${url} could not be read: ${(e as Error).message}` });
+    }
+    // the checkpoints come from the notary on chain, never from the app's answer
+    if (log) {
+      const read = await notaryRead(ctx, network, log);
+      if ("unread" in read) {
+        gaps.push({ what: "notary checkpoints", reason: `not read: ${read.unread}; the checkpoints in the file are the app's and no check takes them` });
+        notaryOpts = { unread: read.unread };
+      } else {
+        log = withCheckpoints(log, read.notary, read.notary.checkpoints);
+        notaryOpts = { notary: read.notary };
+      }
+    }
+  }
+  const recording: Recording = {
+    schema: BLACKBOX_SCHEMA, subject: { agreement: id, network }, recorded_at: ctx.deps.now?.() ?? new Date().toISOString(),
+    receipts, log, gaps,
+  };
+  const r = verifyRecording(recording, { ...notaryOpts, trustedKeys });
+  if (!receipts.length && !log) {
+    ctx.out.fail(`blackbox build: nothing recorded for ${id}: no Accord event and no log record`, { agreement: id, error: "nothing recorded", gaps });
+    return 1;
+  }
+  if (outPath === undefined) {
+    ctx.out.block([toJson(recording)], recording);
+    return 0;
+  }
+  await ctx.deps.writeNewFile!(outPath, `${toJson(recording)}\n`);
+  ctx.out.block([
+    header("blackbox build", id),
+    line("wrote", `${outPath} · ${receipts.length} on-chain ${receipts.length === 1 ? "receipt" : "receipts"} · ${log ? `${log.entries.length} log ${log.entries.length === 1 ? "record" : "records"} (entries ${log.from}..${log.from + log.links.length - 1})` : "no log records"}`),
+    ...gaps.map((g) => line("gap", `${g.what}: ${g.reason}`)),
+    line("check", `${r.counts.pass} pass · ${r.counts.fail} fail · ${r.counts.not_checked} not checked (accord blackbox verify ${outPath})`),
+  ], { agreement: id, out: outPath, receipts: receipts.length, log: log ? log.entries.length : 0, gaps, counts: r.counts });
+  return 0;
+};
+
 export const COMMANDS: Record<string, Handler> = {
   create, seal, negotiate, approve, fund, recipient, deliver, accept, dispute, agent, pay, exception, period, claim,
-  close, withdraw, show, refusals, receipts, receipt, check, "fund-quote": fundQuote, verify: verifyCmd, "sealed-check": sealedCheck, watch, recycle, tender, log: logCmd,
+  close, withdraw, show, refusals, receipts, receipt, check, "fund-quote": fundQuote, verify: verifyCmd, "sealed-check": sealedCheck, watch, recycle, tender, log: logCmd, blackbox,
 };
 
 /** Commands that read only; they run without `--as`. */
-export const READ_ONLY = new Set(["show", "refusals", "receipts", "receipt", "check", "fund-quote", "verify", "watch", "log"]);
+export const READ_ONLY = new Set(["show", "refusals", "receipts", "receipt", "check", "fund-quote", "verify", "watch", "log", "blackbox"]);
 
 export const USAGE = `accord <command> [--network testnet] [--factory <id>] [--as buyer|vendor|authority|agent|keeper] [--json] [--rpc <url>]
 
@@ -666,6 +793,9 @@ export const USAGE = `accord <command> [--network testnet] [--factory <id>] [--a
   fund-quote --agreement <a> [--from base|eth|arb|sol]        (NEAR Intents 1Click, dry quote)
   receipt build --agreement <a> (--tx <hash> [--receipt <id> --log <n>] | --all [--limit <n>]) [--out <file>] [--archival-rpc <url>]
   receipt verify <file> [--trust-head <block hash>]... [--trust-producers <hash>]...   (offline: no RPC, no factory)
+  blackbox build --agreement <a> [--out <file>] [--limit <n>] [--app <url>] [--trust-key <k>] [--trust-notary <c>:<a>] [--archival-rpc <url>]
+  blackbox verify <file> [--trust-key <k>] [--trust-notary <contract>:<account>] [--trust-head <block hash>]... [--trust-producers <hash>]...
+                                                              (a Black Box recording; its log anchored against the notary read on chain)
   sealed-check --agreement <a>                                (--as buyer|vendor)
   watch --agreement <a> [--interval <s>] [--count <n>]
   log verify <file> [--log <name>] [--trust-key <k>] [--require-signatures] [--notary <id> --account <a>]

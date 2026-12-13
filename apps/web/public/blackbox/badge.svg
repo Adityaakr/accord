@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="214" height="28" viewBox="0 0 214 28" role="img" aria-label="Recorded by Accord Black Box">
+  <title>Recorded by Accord Black Box</title>
+  <rect x="0.5" y="0.5" width="213" height="27" rx="7.5" fill="#0d0e10" stroke="#2a2c31"/>
+  <rect x="9" y="7" width="14" height="14" rx="3" fill="none" stroke="#e9eaec" stroke-width="1.4"/>
+  <circle cx="16" cy="14" r="2.6" fill="#91cfb5"/>
+  <text x="31" y="18" fill="#9a9ca3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" letter-spacing="0.1">Recorded by <tspan fill="#f4f5f6" font-weight="600">Accord Black Box</tspan></text>
+</svg>

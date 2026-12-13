@@ -25,6 +25,8 @@ export const LINKS = {
   marketMaking: "/use-cases/market-making",
   verifyDomain: app ? `${app}/payee` : "/product/payee",
   verify: "/verify",
+  /* Black Box: a flight recorder for AI agents (/blackbox, /blackbox/<agreement>) */
+  blackbox: "/blackbox",
   join: "/join",
   tryInbox: "/try",
   recipientProfile: app ? `${app}/payee` : "/product/payee",

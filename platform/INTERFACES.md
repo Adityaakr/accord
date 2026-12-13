@@ -798,7 +798,7 @@ The rules are in `contracts/tender-board/RULES.md`, and the design in DECISIONS.
 | `ACCORD_PRINCIPAL_KEY`, `ACCORD_PRINCIPAL_ACCOUNT` | MCP | Optional principal tools |
 | `KEEPER_ACCOUNT`, `KEEPER_KEY` | keeper | |
 | `ACCORD_RECEIPT_KEY` | app, agent, keeper, MCP | Optional ed25519 key (`ed25519:…`) that signs receipt-log entries (section 15a); without it entries are chained but unsigned (the MCP server then signs with `ACCORD_AGENT_KEY`) |
-| `ACCORD_NOTARY`, `RECEIPT_CHECKPOINT_SECS` (default `600`) | keeper, `make receipt-log`, `make deploy-notary` | The notary contract the keeper checkpoints the receipt log on (testnet: `notary.accord-v2.testnet`); unset: no checkpoints |
+| `ACCORD_NOTARY`, `RECEIPT_CHECKPOINT_SECS` (default `600`) | keeper, `make receipt-log`, `make deploy-notary`; app (`ACCORD_NOTARY` with `KEEPER_ACCOUNT`, named in `/api/blackbox/<agreement>/log`) | The notary contract the keeper checkpoints the receipt log on (testnet: `notary.accord-v2.testnet`); unset: no checkpoints |
 | `ACCORD_RECEIPT_LOG`, `ACCORD_AGENT_MODEL` | MCP | A JSONL file the MCP server seals its tool configuration and signing tool calls into; the model driving the agent, recorded in each call's record |
 | `OUTLAYER_API_URL` (`https://testnet-api.outlayer.ai`), `OUTLAYER_PAYMENT_KEY`, `OUTLAYER_OWNER` | keeper, scripts | Observer polls through the HTTPS API |
 | `NEARAI_API_KEY` | agent (`llm` planner), app (verify relay), scripts | The Sealed Table's own key is an OutLayer secret, not an env var |
@@ -895,3 +895,34 @@ type ReceiptVerdict = { ok: boolean; binding_hash; record: { event; ref; agreeme
 | `anchor` | The event's block (height, time, hash) as proven in `inclusion`, final under the head | `inclusion` failed |
 
 `ok` = `binding`, `inclusion` and `witnesses` pass, and `signature`, `attestation` and `enclave` do not fail; `anchor` does not decide it. A receipt with no producers is `ok` only against a head you pinned (`trustHeads`). The verifier caps what one file makes it do: at most `128` block producers, `65` outcomes in a path, Merkle paths `64` deep and `1000` receipts in a file; beyond them `witnesses` or `inclusion` fails, or the file is refused. Surfaces: `accord receipt build|verify` (section 13), `accord_get_receipt` and `accord_verify_receipt` (section 12), `GET /api/receipt/[agreement]/[tx]` and the deal room's Receipts tab (section 14). Limits are in `docs/receipts.md`: the head is trusted only as far as you compare or pin it; the release record and the raw attestation are not proven offline; events not emitted by the agreement contract have no receipt.
+
+## 16a. Black Box recordings (`accord.blackbox.v1`)
+
+Everything recorded about one agreement as one file anyone can check offline: `packages/sdk/src/blackbox.ts` (format and verifier, browser-safe, exported alone as `@accord/sdk/blackbox`). The website's `/blackbox/<agreement>` assembles and checks one in the page; `accord blackbox build|verify` does the same from a terminal. Guide: `docs/blackbox.md` at the repository root.
+
+```ts
+type Recording = {
+  schema: "accord.blackbox.v1";
+  subject: { agreement: string; network: "testnet" | "mainnet" | "sandbox" };
+  recorded_at: string;                       // the recorder's clock; not checked
+  receipts: AccordReceipt[];                 // section 16, at most 1000
+  log: LogSegment | null;                    // section 15a's log, sliced for this agreement
+  gaps: { what: string; reason: string }[];  // what the recorder could not include; not checked
+};
+type LogSegment = {
+  log: string; from: number;                 // the first entry's sequence number
+  prev: string;                              // the entry hash before `from` (genesis when 0)
+  links: { binding_hash: string; sig_hash: string | null }[];   // every entry from `from` to the first checkpoint at or after the agreement's last record (else the head), at most 200000
+  entries: LogEntry[];                       // the full entries about the agreement, inside the slice, at most 5000
+  checkpoints: LogCheckpoint[];              // the notary's heads as the recorder read them on chain: a copy, never taken by a verifier
+  notary?: { contract: string; account: string };   // the notary pair the app names; a verifier reads it on chain only when it pins the pair (NOTARIES[network], or --trust-notary)
+};
+```
+
+`verifyRecording(file, { trustHeads?, trustProducers?, notary?: { contract, account, checkpoints }, unread?: string, trustedKeys?, events?: { tx, event, emitted? }[], eventsUnread?: string })` never throws and returns one entry per receipt and log record, in time order, each `pass`, `fail` or `not checked` with its checks and, when not a pass, the reason. An on-chain entry passes when `verifyReceipt` is `ok` and the receipt is about the subject; its `absent` domains read `not checked`. A log entry passes when `binding` (the record hashes to its binding hash and to its link), `chain` (walking the links from `prev` reproduces its entry hash and its `prev`) and `anchor` (a checkpoint at or after it, from `notary`: the checkpoints the caller read from a pinned (contract, account) notary pair itself (`readNotaryFor`), never the file's, is reached) pass and `signature` does not fail (a signature passes only from `trustedKeys`, default `LOG_SIGNERS[network]`, empty while the hosted services sign nothing; any other key fails); without `notary` or a covering checkpoint it is `not checked`, with `unread` as the reason when given. A record about neither the subject (`data.agreement` or `actor.account`) nor a service's configuration (`ref` `service:*`) fails `subject`. `completeness` compares `events` (the agreement's on-chain Accord events, which the caller reads itself: the CLI and the website read the app's `GET /api/agreements/<agreement>/activity` through `activityEvents(status, body)`, which yields `events` only when the answer says `complete: true` and `capped: false`, and `eventsUnread` otherwise) with the file's on-chain entries: an event with no receipt is listed in `missing` and fails the recording; without `events` it is `not checked` (reason `eventsUnread`) and the recording's status is never `pass`. Log records are not covered (their links do not name the agreement), and `unchecked` says so. `ok`: no entry fails, no event is missing, the file is well formed and holds at least one entry.
+
+| Route | Answers |
+| --- | --- |
+| `GET /api/blackbox/<agreement>/log` | `{ agreement, segment: LogSegment \| null, gap: string \| null }`: the store's `receipts.segmentFor(agreement)` (the slice ends at the first checkpoint the store recorded at or after the agreement's last record, else at the head), with `notary` from `ACCORD_NOTARY` and `KEEPER_ACCOUNT` when both are set, read-only, any origin, 60 per minute per client; 400 for an id that is not an agreement of the app's factories, 503 when the store cannot be read |
+
+CLI: `accord blackbox build --agreement <a> [--out <file>] [--limit <n>] [--app <url>] [--trust-key <k>] [--trust-notary <contract>:<account>] [--archival-rpc <url>]` (receipts from the archival RPC, the slice from `<app>/api/blackbox/<a>/log`, default the hosted app or `ACCORD_APP_URL`, its checkpoints replaced by `get_checkpoints` on the notary the slice names when the pair is pinned; a part that cannot be read becomes a gap) and `accord blackbox verify <file> [--trust-key <k>] [--trust-notary <contract>:<account>] [--trust-head <hash>]... [--trust-producers <hash>]...` (the log's anchor against `get_checkpoints` read on chain from the notary pair the slice names, only when the verifier pins that (contract, checkpointing account) pair: `NOTARIES[network]`, or `--trust-notary <contract>:<account>`; any other pair, or none, reads `not checked` with the reason, never `pass` and never `fail`; the pass names both contract and account; a slice that ends before the notary's next checkpoint says so; a recording with an unsigned log record never reads `pass` overall (`· <u> unsigned (partly checked)` on the last line); signatures against `--trust-key`; last line `blackbox: ok · <n> entries · <p> pass · <f> fail · <c> not checked`; exit 1 when any entry fails). `receiptsIn` reads a recording's receipts as a bundle, so `accord receipt verify` and `/verify` check its on-chain part.

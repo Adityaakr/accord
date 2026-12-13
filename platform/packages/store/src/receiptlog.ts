@@ -8,9 +8,9 @@
 // `sending`) and `inbox_messages` (a processed message is never changed again).
 
 import {
-  OPS_LOG, chainEntry, configChange, receiptKey, sealRecord, verifyChain,
+  LOG_GENESIS, OPS_LOG, chainEntry, configChange, logSegment, receiptKey, recordingRole, sealRecord, verifyChain,
   type Actor, type ChainReport, type ChangeKind, type ChangeRecord, type LogCheckpoint, type LogEntry, type LogRecord,
-  type ReceiptKey, type VerifyChainOptions,
+  type LogSegment, type ReceiptKey, type VerifyChainOptions,
 } from "@accord/sdk";
 import type pg from "pg";
 
@@ -200,6 +200,77 @@ export function receiptLogStore(b: ReceiptLogBackend) {
       const p = await b.db();
       if (p) return (await p.query("select * from receipt_checkpoints where log = $1 order by seq asc", [log])).rows.map(checkpointRow);
       return (b.read().receiptCheckpoints ?? []).filter((c) => c.log === log).map(({ at: _at, ...c }) => c);
+    },
+
+    /**
+     * The slice of `log` a Black Box recording of `agreement` carries (`accord.blackbox.v1`, sdk blackbox.ts): every
+     * record about the agreement (`data.agreement` or the actor's account), each service's configuration in force when
+     * the first of them was sealed and every change after it, the links of every entry from the first included one to
+     * the first checkpoint at or after the agreement's last record (the log's head when no checkpoint reaches that
+     * far yet), and the checkpoints. Null when the log holds nothing about the agreement. When the configuration in
+     * force reaches further back than `maxLinks` entries, the slice starts at the agreement's first record instead
+     * and `gap` says so.
+     */
+    async segmentFor(agreement: string, o: { log?: string; maxLinks?: number } = {}): Promise<{ segment: LogSegment | null; gap: string | null }> {
+      const log = o.log ?? OPS_LOG, maxLinks = o.maxLinks ?? 50_000;
+      const p = await b.db();
+      let first: number, last: number, contextFrom: number | null, head: number;
+      if (p) {
+        const r = await p.query(
+          `select
+             (select min(seq) from receipt_log where log = $1 and (record->'data'->>'agreement' = $2 or record->'actor'->>'account' = $2)) as first,
+             (select max(seq) from receipt_log where log = $1 and (record->'data'->>'agreement' = $2 or record->'actor'->>'account' = $2)) as last,
+             (select max(seq) from receipt_log where log = $1) as head`,
+          [log, agreement],
+        );
+        if (r.rows[0]?.first == null || r.rows[0]?.head == null) return { segment: null, gap: null };
+        first = Number(r.rows[0].first);
+        last = Number(r.rows[0].last);
+        head = Number(r.rows[0].head);
+        const c = await p.query(
+          `select min(seq) as seq from (select distinct on (record->>'ref') seq from receipt_log where log = $1 and seq <= $2
+             and record->>'schema' = 'accord.change.v1' and record->>'ref' like 'service:%' order by record->>'ref', seq desc) s`,
+          [log, first],
+        );
+        contextFrom = c.rows[0]?.seq == null ? null : Number(c.rows[0].seq);
+      } else {
+        const all = (b.read().receiptLog ?? []).filter((x) => x.log === log);
+        const mine = all.filter((e) => recordingRole(e, agreement) === "agreement");
+        if (!mine.length) return { segment: null, gap: null };
+        first = mine[0]!.seq;
+        last = mine.at(-1)!.seq;
+        head = all.at(-1)!.seq;
+        const latest = new Map<string, number>();
+        for (const e of all) if (e.seq <= first && recordingRole(e, agreement) === "context") latest.set(e.record.ref, e.seq);
+        contextFrom = latest.size ? Math.min(...latest.values()) : null;
+      }
+      const cps = await store.checkpoints(log);
+      const end = Math.min(head, ...cps.filter((c) => c.seq >= last).map((c) => c.seq));
+      let from = Math.min(first, contextFrom ?? first);
+      let gap: string | null = null;
+      if (end - from + 1 > maxLinks) {
+        if (from < first) gap = `the services' configuration in force at entry ${first} was sealed more than ${maxLinks} entries before the slice's end at ${end}; the recording starts at entry ${first}`;
+        from = first;
+      }
+      if (end - from + 1 > maxLinks) return { segment: null, gap: `the agreement's records span more than ${maxLinks} entries` };
+      const [entries, before] = await Promise.all([
+        store.list(log, { from, limit: end - from + 1 }),
+        from === 0 ? Promise.resolve([] as LogEntry[]) : store.list(log, { from: from - 1, limit: 1 }),
+      ]);
+      // the newest configuration per service at the start, and every configuration change after it
+      const keep = new Set<number>();
+      const atStart = new Map<string, number>();
+      for (const e of entries) {
+        const role = recordingRole(e, agreement);
+        if (role === "agreement") keep.add(e.seq);
+        else if (role === "context") {
+          if (e.seq <= first) atStart.set(e.record.ref, e.seq);
+          else keep.add(e.seq);
+        }
+      }
+      for (const s of atStart.values()) keep.add(s);
+      const prev = from === 0 ? LOG_GENESIS : before[0]?.entry_hash;
+      return { segment: logSegment(entries, (e) => keep.has(e.seq), cps, prev), gap };
     },
 
     /** The whole log checked against its checkpoints (and any heads the caller read from chain). */
