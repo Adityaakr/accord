@@ -8,7 +8,7 @@ Format and fields: [`platform/INTERFACES.md`](../platform/INTERFACES.md) section
 
 1. **Seal where it happens.** Each service turns the change into a record (`accord.change.v1`, `accord.inference.v1` or `accord.action.v1`) holding hashes, account ids and outcomes, never a mandate, a prompt, a key, a visitor's message or an email address. `binding_hash` is sha256 over its JCS form, as in `accord.receipt.v1`; with `ACCORD_RECEIPT_KEY` set the service signs it (ed25519).
 2. **Chain it.** Each entry carries the hash of the entry before it, and its own hash covers its record and signature. In Postgres a trigger refuses any update, delete or truncate of the log (`ERR_APPEND_ONLY`), and the same triggers stop `org_audit`, finished `agent_actions` and processed inbox messages from being rewritten.
-3. **Anchor it.** Every `RECEIPT_CHECKPOINT_SECS` (default 600), when the log grew, the keeper writes the newest entry hash to the notary contract (`contracts/notary`, no access key, no owner). The contract accepts only a later position, and keeps a second head at a held position as a `log_fork` event.
+3. **Anchor it.** Every `RECEIPT_CHECKPOINT_SECS` (default 600), when the log grew, the keeper writes the newest entry hash to the notary contract (`contracts/notary`, no access key, no owner). The contract keeps every checkpoint, accepts only a later position, and keeps a second head at the newest held position as a `log_fork` event.
 
 | Sealed | Where | Record |
 | --- | --- | --- |
@@ -19,7 +19,7 @@ Format and fields: [`platform/INTERFACES.md`](../platform/INTERFACES.md) section
 | The demo agent's intent before it signs and the outcome after | `@accord/store` agent actions | `accord.action.v1` |
 | The agent's decision for each inbox message, with the message's hash | `@accord/store` inbox | `accord.action.v1` |
 | Org role changes (`agent-permission`, before and after) and other org audit entries | `@accord/store` orgs | `accord.change.v1`, `accord.action.v1` |
-| The MCP server's tool set, agent key and model, and each call to a tool that signs (inputs hashed) | `@accord/mcp` with `ACCORD_RECEIPT_LOG=<file>` | `accord.change.v1`, `accord.action.v1` |
+| The MCP server's tool set, agent key and model, and each call to a tool that signs (the agent's payment inputs hashed; a mandate or sealed bid price is not) | `@accord/mcp` with `ACCORD_RECEIPT_LOG=<file>` | `accord.change.v1`, `accord.action.v1` |
 
 ## Check it
 
