@@ -123,10 +123,10 @@ export async function recordLive(agreement: string, app: string, onProgress: (p:
   let logProblems: string[] = []
   const report = (): BlackboxReport => {
     const entries = [...checked.values(), ...logEntries].sort((a, b) => (a.at && b.at && a.at !== b.at ? (a.at < b.at ? -1 : 1) : a.source === b.source ? (a.position ?? 0) - (b.position ?? 0) : a.source === "chain" ? -1 : 1))
-    const { counts, status } = summarise(entries)
+    const { counts, status, unsigned } = summarise(entries)
     return {
       ok: logProblems.length === 0 && counts.fail === 0 && entries.length > 0, status: logProblems.length ? "fail" : status,
-      agreement, network: recording.subject.network, entries, counts, log: logSummary, problems: logProblems,
+      agreement, network: recording.subject.network, entries, counts, unsigned, log: logSummary, problems: logProblems,
       unchecked: ["recorded_at and gaps are the recorder's own notes: no check covers them"], gaps: recording.gaps,
     }
   }

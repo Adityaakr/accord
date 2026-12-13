@@ -105,6 +105,20 @@ describe("accord blackbox", () => {
     expect(v.stdout).toMatch(/anchor {6}not checked {1}needs a notary read: this log is not the one notary.accord-v2.testnet checkpoints/);
   });
 
+  it("a self-hosted notary pair anchors only when the verifier pins it with --trust-notary", async () => {
+    const own = { ...segment, notary: { contract: "notary.self.testnet", account: "keeper.self.testnet" } };
+    const reads: string[] = [];
+    const notary: Deps["readCheckpoints"] = async (contract, account, log) => { reads.push(`${contract} ${account}`); return [{ log, seq: 2, head: sealed[2]!.entry_hash, contract }]; };
+    const b = await cli(["blackbox", "build", "--agreement", AG, "--out", "rec.json", ...TRUST], { log: { status: 200, body: { agreement: AG, segment: own, gap: null } }, notary });
+    expect(b.stdout).toContain("gap       notary checkpoints: not read: checkpointed by keeper.self.testnet on notary.self.testnet, not a pinned Accord notary");
+    const without = await cli(["blackbox", "verify", "rec.json", ...TRUST], { files: b.files, notary });
+    expect(without.stdout.split("\n").at(-1)).toBe(`blackbox: ok · ${receipts.length + 2} entries · ${receipts.length} pass · 0 fail · 2 not checked`);
+    expect(reads).toEqual([]);
+    const pinned = await cli(["blackbox", "verify", "rec.json", ...TRUST, "--trust-notary", "notary.self.testnet:keeper.self.testnet"], { files: b.files, notary });
+    expect(pinned.stdout.split("\n").at(-1)).toBe(`blackbox: ok · ${receipts.length + 2} entries · ${receipts.length + 2} pass · 0 fail · 0 not checked`);
+    expect(reads).toEqual(["notary.self.testnet keeper.self.testnet"]);
+  });
+
   it("a log entry signed by a key it was not told to trust fails signature", async () => {
     const b = await cli(["blackbox", "build", "--agreement", AG, "--out", "rec.json"]);
     const v = await cli(["blackbox", "verify", "rec.json"], { files: b.files });

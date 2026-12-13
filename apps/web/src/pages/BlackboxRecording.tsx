@@ -140,7 +140,7 @@ function Header({ state, agreement, onRecord, onFile }: { state: State; agreemen
       <div className={tl.head}>
         <span className={tl.headLabel}>Tamper check</span>
         <span className={`mono ${vs.verdict} ${verdictClass}`} aria-live="polite">
-          {report.entries.length} entries · {countsLine(report.counts)}{state.phase === "recording" ? " · so far" : ""}
+          {report.entries.length} entries · {countsLine(report.counts)}{report.unsigned ? ` · ${report.unsigned} unsigned, so partly checked` : ""}{state.phase === "recording" ? " · so far" : ""}
         </span>
       </div>
       <div className={styles.actions}>

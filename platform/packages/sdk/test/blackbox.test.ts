@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { KeyPair } from "near-api-js";
 import {
-  BLACKBOX_SCHEMA, NOTARIES, formatRecording, logSegment, readNotaryFor, recordingSummary, verifyRecording as verifyWith, withCheckpoints,
+  BLACKBOX_SCHEMA, NOTARIES, formatRecording, logSegment, parseNotaryPair, readNotaryFor, recordingSummary, verifyRecording as verifyWith, withCheckpoints,
   type BlackboxOptions, type Recording,
 } from "../src/blackbox.js";
 import { chainEntry, sealRecord, type ActionRecord, type ChangeRecord, type LogEntry, type LogRecord } from "../src/receiptlog.js";
@@ -37,7 +37,7 @@ function chain(records: LogRecord[], by = key): LogEntry[] {
 const verifyRecording = (f: unknown, o: BlackboxOptions = {}) => verifyWith(f, { trustedKeys: [key.publicKey], ...o });
 // checkpoints as if read from the notary contract at verify time
 const notaryRead = (...cps: { seq: number; head: string }[]): BlackboxOptions => ({
-  notary: { contract: "notary.accord-v2.testnet", checkpoints: cps.map((c) => ({ log: "accord-ops", ...c, block: 7 })) },
+  notary: { contract: "notary.accord-v2.testnet", account: "accord-keeper.testnet", checkpoints: cps.map((c) => ({ log: "accord-ops", ...c, block: 7 })) },
 });
 
 // seq 0 another room, 1 the agent's config, 2 a6's intent, 3 another room, 4 a6's intent, 5 another room
@@ -84,7 +84,7 @@ describe("verifyRecording", () => {
     const all = verifyRecording(recording(), notaryRead({ seq: 5, head: log[5]!.entry_hash }, { seq: 9, head: "e".repeat(64) }));
     expect(all.status).toBe("pass");
     expect(all.counts).toEqual({ pass: 4, fail: 0, not_checked: 0 });
-    expect(all.entries.find((e) => e.source === "log")!.checks.find((c) => c.name === "anchor")!.detail).toBe("reaches the notary checkpoint at 5 on notary.accord-v2.testnet in block 7");
+    expect(all.entries.find((e) => e.source === "log")!.checks.find((c) => c.name === "anchor")!.detail).toBe("reaches the notary checkpoint at 5 on notary.accord-v2.testnet by accord-keeper.testnet in block 7");
     // a head the notary holds that the log does not reach: rewritten
     expect(verifyRecording(recording(), notaryRead({ seq: 5, head: "f".repeat(64) })).status).toBe("fail");
   });
@@ -101,7 +101,7 @@ describe("verifyRecording", () => {
     expect(read.checkpoints).toEqual([{ log: "accord-ops", seq: 5, head: log[5]!.entry_hash, block: 7, contract: "notary.accord-v2.testnet" }]);
   });
 
-  it("reads the notary the slice names, on chain; a log naming none is not checked, never failed against the hosted heads", async () => {
+  it("reads only a notary pair the verifier pins; a log naming none or another pair is not checked, never failed", async () => {
     // the hosted keeper's heads for accord-ops: they are not this log's
     const reads: string[] = [];
     const chainRead = async (contract: string, account: string, name: string) => {
@@ -113,21 +113,60 @@ describe("verifyRecording", () => {
     const f = recording();
     const none = await readNotaryFor(f.log!, "testnet", chainRead);
     expect(none).toEqual({ unread: "this log is not the one notary.accord-v2.testnet checkpoints: the slice names no notary" });
-    expect(reads).toEqual([]);
     const r = verifyRecording(f, none);
     expect(r.counts).toEqual({ pass: 1, fail: 0, not_checked: 3 });
     expect(r.entries.find((e) => e.source === "log")!.checks.find((c) => c.name === "anchor")!.detail).toBe("needs a notary read: this log is not the one notary.accord-v2.testnet checkpoints: the slice names no notary");
 
+    // a self-hosted notary: not checked unless the verifier pins its pair, then read and passed, naming both
     const own = { ...f, log: { ...f.log!, notary: { contract: "notary.self.testnet", account: "keeper.self.testnet" } } };
-    const ownRead = await readNotaryFor(own.log, "testnet", chainRead);
-    const ok = verifyRecording(own, ownRead);
+    const unpinned = await readNotaryFor(own.log, "testnet", chainRead);
+    expect(unpinned).toEqual({ unread: "checkpointed by keeper.self.testnet on notary.self.testnet, not a pinned Accord notary" });
+    expect(verifyRecording(own, unpinned).counts).toEqual({ pass: 1, fail: 0, not_checked: 3 });
+    expect(reads).toEqual([]);
+    const pinned = await readNotaryFor(own.log, "testnet", chainRead, [parseNotaryPair("notary.self.testnet:keeper.self.testnet")]);
+    const ok = verifyRecording(own, pinned);
     expect(ok.counts).toEqual({ pass: 4, fail: 0, not_checked: 0 });
-    expect(ok.entries.find((e) => e.source === "log")!.checks.find((c) => c.name === "anchor")!.detail).toBe("reaches the notary checkpoint at 5 on notary.self.testnet (not Accord's hosted notary)");
+    expect(ok.status).toBe("pass");
+    expect(ok.entries.find((e) => e.source === "log")!.checks.find((c) => c.name === "anchor")!.detail).toBe("reaches the notary checkpoint at 5 on notary.self.testnet by keeper.self.testnet (a notary this check was told to trust, not Accord's hosted one)");
 
-    const gone = { ...f.log!, notary: { contract: "notary.gone.testnet", account: "k.testnet" } };
-    expect(await readNotaryFor(gone, "testnet", chainRead)).toEqual({ unread: "this log is not the one notary.accord-v2.testnet checkpoints, and notary.gone.testnet could not be read from NEAR testnet (no such account)" });
     const hosted = { ...f.log!, notary: NOTARIES.testnet! };
     expect(await readNotaryFor(hosted, "testnet", async () => { throw new Error("rpc down"); })).toEqual({ unread: "notary.accord-v2.testnet could not be read from NEAR testnet (rpc down)" });
+    expect(() => parseNotaryPair("notary.self.testnet")).toThrow(/<contract>:<account>/);
+  });
+
+  it("a forger's own account on the hosted notary contract anchors nothing: an edited, unsigned, re-chained slice never passes", async () => {
+    // 1. edit an agent record, re-seal it unsigned and re-chain
+    const edited = intent(A6, 2);
+    (edited.data as { intent: { recipient: string } }).intent.recipient = "evil.testnet";
+    const forgedLog: LogEntry[] = [];
+    for (const r of [other(1), config, edited, other(3), intent(A6, 4), other(5)]) forgedLog.push(chainEntry("accord-ops", forgedLog.at(-1) ?? null, sealRecord(r)));
+    // 2. checkpoint the forged head on the hosted contract from the forger's own account (the contract keeps it under them)
+    const chainRead = async (contract: string, account: string, name: string) =>
+      contract === NOTARIES.testnet!.contract && account === "x.testnet" ? [{ log: name, seq: 5, head: forgedLog[5]!.entry_hash }] : [{ log: name, seq: 5, head: log[5]!.entry_hash }];
+    // 3. name that account in the file
+    const f = recording();
+    f.log = { ...logSegment(forgedLog.slice(1), mine, [], forgedLog[0]!.entry_hash)!, notary: { contract: NOTARIES.testnet!.contract, account: "x.testnet" } };
+    const read = await readNotaryFor(f.log, "testnet", chainRead);
+    expect(read).toEqual({ unread: "checkpointed by x.testnet on notary.accord-v2.testnet, not a pinned Accord notary" });
+    const r = verifyRecording(f, read);
+    expect(r.status).not.toBe("pass");
+    expect(r.entries.filter((e) => e.source === "log").every((e) => e.status === "not checked")).toBe(true);
+    // naming the hosted pair instead reads the keeper's real heads, which the forged walk does not reach
+    f.log.notary = NOTARIES.testnet;
+    const real = verifyRecording(f, await readNotaryFor(f.log, "testnet", chainRead));
+    expect(real.entries.filter((e) => e.source === "log").every((e) => e.status === "fail")).toBe(true);
+  });
+
+  it("an unsigned log record never lets the recording read pass overall", () => {
+    const unsignedLog: LogEntry[] = [];
+    for (const r of [other(1), config, intent(A6, 2), other(3), intent(A6, 4), other(5)]) unsignedLog.push(chainEntry("accord-ops", unsignedLog.at(-1) ?? null, sealRecord(r)));
+    const f = recording();
+    f.log = logSegment(unsignedLog.slice(1), mine, [], unsignedLog[0]!.entry_hash);
+    const r = verifyRecording(f, { notary: { ...NOTARIES.testnet!, checkpoints: [{ log: "accord-ops", seq: 5, head: unsignedLog[5]!.entry_hash }] } });
+    expect(r.counts).toEqual({ pass: 4, fail: 0, not_checked: 0 });
+    expect(r.unsigned).toBe(3);
+    expect(r.status).toBe("not checked");
+    expect(recordingSummary(r)).toBe("blackbox: ok · 4 entries · 4 pass · 0 fail · 0 not checked · 3 unsigned (partly checked)");
   });
 
   it("says the slice stops short when the notary's only checkpoint is past its last link", () => {

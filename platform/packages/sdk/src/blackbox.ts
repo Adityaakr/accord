@@ -13,9 +13,10 @@
 // and reads `pass`, `fail` or `not checked`. A check that could not run is `not checked` with its reason, never a pass:
 // a receipt's `absent` domain and the log's anchor without a notary read both read `not checked`. The checkpoints a
 // file carries are the recorder's copy, never the notary's word: `anchor` compares the walk only with checkpoints the
-// verifier read itself, on chain, from the notary contract the slice names (`readNotaryFor`, `BlackboxOptions.notary`);
-// a slice that names none is not a log any known notary checkpoints and reads `not checked`, never `fail`. A signature
-// passes only from a key
+// verifier read itself, on chain, from a notary pair (contract, checkpointing account) the verifier pins: `NOTARIES`
+// or one it adds (`readNotaryFor`, `BlackboxOptions.notary`). Nothing the file names is trusted: a slice naming no
+// pair, or one the verifier does not pin, reads `not checked`, never `pass` and never `fail`. A signature passes
+// only from a key
 // the verifier pins (`trustedKeys`, else `LOG_SIGNERS`), never from the key the entry names. `recorded_at` and `gaps`
 // are the recorder's own notes and no check covers them; the report says so.
 //
@@ -51,8 +52,8 @@ export interface LogSegment {
   links: LogLink[];
   entries: LogEntry[];
   checkpoints: LogCheckpoint[];
-  /** The notary contract and the account that checkpoints this log: a verifier reads `checkpoints` from there on chain
-   *  itself. Absent: no known notary checkpoints this log, and its anchor is not checked. */
+  /** The notary contract and the account that checkpoints this log, as the app names them. A verifier reads
+   *  `checkpoints` on chain only when it pins this pair itself; otherwise the anchor is not checked. */
   notary?: { contract: string; account: string };
 }
 
@@ -61,27 +62,41 @@ export const NOTARIES: Partial<Record<Network, { contract: string; account: stri
   testnet: { contract: "notary.accord-v2.testnet", account: "accord-keeper.testnet" },
 };
 
-/** Where to read a slice's checkpoints: the notary it names (read on chain, so the chain answers, not the file), or
- *  the reason its anchor cannot be checked. */
-export function notaryFor(seg: Pick<LogSegment, "notary">, network: Network): { contract: string; account: string } | { unread: string } {
+export interface NotaryPair { contract: string; account: string }
+
+const isHosted = (n: NotaryPair, network: Network) => NOTARIES[network]?.contract === n.contract && NOTARIES[network]?.account === n.account;
+
+/** Where to read a slice's checkpoints: the pair it names, only when the verifier pins it (`NOTARIES[network]` or
+ *  `pinned`); otherwise the reason its anchor cannot be checked. */
+export function notaryFor(seg: Pick<LogSegment, "notary">, network: Network, pinned: readonly NotaryPair[] = []): NotaryPair | { unread: string } {
   const n: unknown = seg?.notary;
-  if (isObj(n) && typeof n.contract === "string" && n.contract && typeof n.account === "string" && n.account) return { contract: n.contract, account: n.account };
-  return { unread: `this log is not the one ${NOTARIES[network]?.contract ?? "a known notary"} checkpoints: the slice names no notary` };
+  if (!isObj(n) || typeof n.contract !== "string" || !n.contract || typeof n.account !== "string" || !n.account) {
+    return { unread: `this log is not the one ${NOTARIES[network]?.contract ?? "a known notary"} checkpoints: the slice names no notary` };
+  }
+  const pair = { contract: n.contract, account: n.account };
+  if (isHosted(pair, network) || pinned.some((p) => p.contract === pair.contract && p.account === pair.account)) return pair;
+  return { unread: `checkpointed by ${pair.account} on ${pair.contract}, not a pinned Accord notary` };
 }
 
-/** Reads the checkpoints of the slice's log from the notary it names, now, with `read` (a view call to NEAR). */
+/** Reads the checkpoints of the slice's log from its pinned notary pair, now, with `read` (a view call to NEAR). */
 export async function readNotaryFor(
   seg: Pick<LogSegment, "notary" | "log">, network: Network, read: (contract: string, account: string, log: string) => Promise<LogCheckpoint[]>,
-): Promise<{ notary: { contract: string; account: string; checkpoints: LogCheckpoint[] } } | { unread: string }> {
-  const n = notaryFor(seg, network);
+  pinned: readonly NotaryPair[] = [],
+): Promise<{ notary: NotaryPair & { checkpoints: LogCheckpoint[] } } | { unread: string }> {
+  const n = notaryFor(seg, network, pinned);
   if ("unread" in n) return n;
   try {
     return { notary: { ...n, checkpoints: await read(n.contract, n.account, seg.log) } };
   } catch (e) {
-    const hosted = NOTARIES[network];
-    const why = `${n.contract} could not be read from NEAR ${network} (${(e as Error).message})`;
-    return { unread: hosted && hosted.contract === n.contract && hosted.account === n.account ? why : `this log is not the one ${hosted?.contract ?? "a known notary"} checkpoints, and ${why}` };
+    return { unread: `${n.contract} could not be read from NEAR ${network} (${(e as Error).message})` };
   }
+}
+
+/** A verifier-side pin, `<contract>:<account>` (the CLI's `--trust-notary`). */
+export function parseNotaryPair(s: string): NotaryPair {
+  const [contract, account, ...rest] = s.split(":");
+  if (!contract || !account || rest.length) throw new Error(`--trust-notary takes <contract>:<account>, not ${s}`);
+  return { contract, account };
 }
 
 /** The keys the hosted services sign receipt-log entries with. None yet: the hosted services set no
@@ -91,7 +106,7 @@ export const LOG_SIGNERS: Partial<Record<Network, readonly string[]>> = { testne
 export interface BlackboxOptions extends VerifyReceiptOptions {
   /** The checkpoints the verifier read from the notary contract on chain itself. Without them `anchor` is `not
    *  checked`: the checkpoints inside a file are never taken. */
-  notary?: { contract: string; checkpoints: readonly LogCheckpoint[] };
+  notary?: NotaryPair & { checkpoints: readonly LogCheckpoint[] };
   /** Why there is no `notary` read: the log's anchor says so. */
   unread?: string;
   /** Keys a log entry's signature must come from; absent: `LOG_SIGNERS` for the recording's network. */
@@ -153,10 +168,12 @@ export interface BlackboxReport {
   network: Network | null;
   entries: BlackboxEntry[];
   counts: { pass: number; fail: number; not_checked: number };
+  /** Log records with no signature: each may pass, but the recording is then only partly checked. */
+  unsigned: number;
   log: {
     name: string; from: number; head_seq: number; head: string; entries: number;
     /** The newest notary checkpoint the slice reaches, if any. */
-    anchored: { seq: number; head: string; tx?: string; contract?: string; block?: number } | null;
+    anchored: { seq: number; head: string; tx?: string; contract?: string; account?: string; block?: number } | null;
     checkpoints: number;
   } | null;
   /** Problems with the file itself (not with one entry). */
@@ -285,7 +302,7 @@ export function checkLogSegment(seg: LogSegment, subject: Recording["subject"], 
   const cps = [...(notary?.checkpoints ?? [])].filter((c) => isObj(c) && c.log === seg.log && Number.isInteger(c.seq)).sort((a, b) => a.seq - b.seq);
   for (const c of cps) {
     if (c.seq < seg.from || c.seq > headSeq) continue; // outside the slice: nothing here to compare it with
-    if (hashAt(c.seq) === c.head) anchored = { seq: c.seq, head: c.head, ...(c.tx ? { tx: c.tx } : {}), contract: notary!.contract, ...(typeof c.block === "number" ? { block: c.block } : {}) };
+    if (hashAt(c.seq) === c.head) anchored = { seq: c.seq, head: c.head, ...(c.tx ? { tx: c.tx } : {}), contract: notary!.contract, account: notary!.account, ...(typeof c.block === "number" ? { block: c.block } : {}) };
     else broken.push(c.seq);
   }
   const beyond = cps.find((c) => c.seq > headSeq);
@@ -340,7 +357,7 @@ export function checkLogSegment(seg: LogSegment, subject: Recording["subject"], 
 
     const cut = broken.find((b) => b >= seq);
     if (cut !== undefined) checks.push({ name: "anchor", status: "fail", detail: `the chain does not reach the notary's checkpoint at ${cut}: the log was rewritten` });
-    else if (anchored && anchored.seq >= seq) checks.push({ name: "anchor", status: "pass", detail: `reaches the notary checkpoint at ${anchored.seq}${anchored.tx ? ` (tx ${short(anchored.tx)})` : ""}${anchored.contract ? ` on ${anchored.contract}${anchored.contract === NOTARIES[subject.network]?.contract ? "" : " (not Accord's hosted notary)"}` : ""}${anchored.block !== undefined ? ` in block ${anchored.block}` : ""}` });
+    else if (anchored && anchored.seq >= seq) checks.push({ name: "anchor", status: "pass", detail: `reaches the notary checkpoint at ${anchored.seq}${anchored.tx ? ` (tx ${short(anchored.tx)})` : ""}${anchored.contract ? ` on ${anchored.contract} by ${anchored.account}${isHosted({ contract: anchored.contract, account: anchored.account ?? "" }, subject.network) ? "" : " (a notary this check was told to trust, not Accord's hosted one)"}` : ""}${anchored.block !== undefined ? ` in block ${anchored.block}` : ""}` });
     else if (notary && beyond) checks.push({ name: "anchor", status: "not checked", detail: `the slice ends at ${headSeq}, before the notary's checkpoint at ${beyond.seq}: the file does not carry the links to it` });
     else checks.push({ name: "anchor", status: "not checked", detail: !notary ? `needs a notary read: ${o.unread ?? "the checkpoints a file carries are not the notary's word"}` : cps.length ? `no checkpoint on ${notary.contract} at or after entry ${seq} yet: until one is written, whoever keeps the log could rewrite it` : `no checkpoint of ${seg.log} on ${notary.contract}: until one is written, whoever keeps the log could rewrite it` });
 
@@ -385,16 +402,19 @@ function byTime(a: BlackboxEntry, b: BlackboxEntry): number {
   return (a.position ?? 0) - (b.position ?? 0);
 }
 
-/** Rolls entries up into the report's counts and status. */
-export function summarise(entries: BlackboxEntry[]): Pick<BlackboxReport, "counts" | "status"> {
+/** Rolls entries up into the report's counts and status. An unsigned log record passes as an entry, but the
+ *  recording is then only partly checked: its status is never `pass`. */
+export function summarise(entries: BlackboxEntry[]): Pick<BlackboxReport, "counts" | "status" | "unsigned"> {
   const counts = { pass: 0, fail: 0, not_checked: 0 };
+  let unsigned = 0;
   for (const e of entries) {
     if (e.status === "pass") counts.pass++;
     else if (e.status === "fail") counts.fail++;
     else counts.not_checked++;
+    if (e.source === "log" && e.checks.some((c) => c.name === "signature" && c.status === "not checked")) unsigned++;
   }
-  const status: BlackboxStatus = counts.fail ? "fail" : entries.length && counts.pass === entries.length ? "pass" : "not checked";
-  return { counts, status };
+  const status: BlackboxStatus = counts.fail ? "fail" : entries.length && counts.pass === entries.length && !unsigned ? "pass" : "not checked";
+  return { counts, status, unsigned };
 }
 
 /**
@@ -405,7 +425,7 @@ export function summarise(entries: BlackboxEntry[]): Pick<BlackboxReport, "count
 export function verifyRecording(file: unknown, opts: BlackboxOptions = {}): BlackboxReport {
   const unchecked = ["recorded_at and gaps are the recorder's own notes: no check covers them"];
   const bad = (why: string): BlackboxReport => ({
-    ok: false, status: "fail", agreement: "", network: null, entries: [], counts: { pass: 0, fail: 0, not_checked: 0 },
+    ok: false, status: "fail", agreement: "", network: null, entries: [], counts: { pass: 0, fail: 0, not_checked: 0 }, unsigned: 0,
     log: null, problems: [why], unchecked, gaps: [],
   });
   if (!isRecording(file)) return bad(`not a recording: the schema is not ${BLACKBOX_SCHEMA}`);
@@ -438,19 +458,19 @@ function checkRecording(f: Recording, opts: BlackboxOptions, unchecked: string[]
     log = s.summary;
   }
   entries.sort(byTime);
-  const { counts, status } = summarise(entries);
+  const { counts, status, unsigned } = summarise(entries);
   const gaps = Array.isArray(f.gaps) ? f.gaps.filter(isObj).map((g) => ({ what: String(g.what ?? ""), reason: String(g.reason ?? "") })) : [];
   const fileStatus: BlackboxStatus = problems.length ? "fail" : status;
   return {
     ok: problems.length === 0 && counts.fail === 0 && entries.length > 0,
     status: entries.length ? fileStatus : problems.length ? "fail" : "not checked",
-    agreement: f.subject.agreement, network: f.subject.network, entries, counts, log, problems, unchecked, gaps,
+    agreement: f.subject.agreement, network: f.subject.network, entries, counts, unsigned, log, problems, unchecked, gaps,
   };
 }
 
-/** The CLI's last line: `blackbox: ok · 12 entries · 8 pass · 0 fail · 4 not checked`. */
+/** The CLI's last line: `blackbox: ok · 12 entries · 8 pass · 0 fail · 4 not checked` (and `· 2 unsigned`, partly checked). */
 export function recordingSummary(r: BlackboxReport): string {
-  return `blackbox: ${r.ok ? "ok" : "not ok"} · ${r.entries.length} entries · ${r.counts.pass} pass · ${r.counts.fail} fail · ${r.counts.not_checked} not checked`;
+  return `blackbox: ${r.ok ? "ok" : "not ok"} · ${r.entries.length} entries · ${r.counts.pass} pass · ${r.counts.fail} fail · ${r.counts.not_checked} not checked${r.unsigned ? ` · ${r.unsigned} unsigned (partly checked)` : ""}`;
 }
 
 /** One line per entry and one per check that is not a pass, the way the CLI prints a recording. */

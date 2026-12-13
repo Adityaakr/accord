@@ -3,7 +3,7 @@
 
 import { FUNDING_SOURCES, NotAnAgreementError, fundingQuotes, guardedPay, isFundingSource, type FundingQuote, type FundingSource, pluralCount, sha256Hex, type AgreementClient, type CreateArgs, type Kind, type Mandate, type Params,
   type PreflightResult, type TxResult, type VerifyReport, formatVerdict, receiptFile, receiptsIn, verifyReceipt,
-  type ReceiptBuilder, type LogCheckpoint, type LogEntry, verifyChain, BLACKBOX_SCHEMA, formatRecording, verifyRecording, readNotaryFor, withCheckpoints,
+  type ReceiptBuilder, type LogCheckpoint, type LogEntry, verifyChain, BLACKBOX_SCHEMA, formatRecording, verifyRecording, readNotaryFor, parseNotaryPair, withCheckpoints,
   isRecording, type BlackboxOptions, type LogSegment, type Recording } from "@accord/sdk";
 import { tender } from "./tender.js";
 import { flagBool, flagInt, flagString, flagStrings, requireFlag, toInt, type ParsedArgs } from "./args.js";
@@ -647,12 +647,13 @@ const receipt: Handler = async (ctx) => {
 /** Where `blackbox build` reads an agreement's receipt-log slice when `--app` and ACCORD_APP_URL are unset. */
 export const DEFAULT_APP = "https://accordweb-production.up.railway.app/app";
 
-/** The slice's notary read on chain now (never its copied checkpoints), or why its anchor cannot be checked. */
+/** The slice's notary read on chain now (never its copied checkpoints) when the pair is pinned (the hosted one, or
+ *  `--trust-notary <contract>:<account>`), or why its anchor cannot be checked. */
 const notaryRead = (ctx: Ctx, network: Recording["subject"]["network"], seg: LogSegment) =>
   readNotaryFor(seg, network, async (contract, account, log) => {
     if (!ctx.deps.readCheckpoints) throw new Error("reading the notary needs the network");
     return ctx.deps.readCheckpoints(contract, account, log);
-  });
+  }, flagStrings(ctx.args, "trust-notary").flatMap((v) => v.split(",")).map(parseNotaryPair));
 
 /**
  * `blackbox build`: a Black Box recording (`accord.blackbox.v1`, INTERFACES.md 16a): every on-chain event of the
@@ -777,8 +778,8 @@ export const USAGE = `accord <command> [--network testnet] [--factory <id>] [--a
   fund-quote --agreement <a> [--from base|eth|arb|sol]        (NEAR Intents 1Click, dry quote)
   receipt build --agreement <a> (--tx <hash> [--receipt <id> --log <n>] | --all [--limit <n>]) [--out <file>] [--archival-rpc <url>]
   receipt verify <file> [--trust-head <block hash>]... [--trust-producers <hash>]...   (offline: no RPC, no factory)
-  blackbox build --agreement <a> [--out <file>] [--limit <n>] [--app <url>] [--trust-key <k>] [--archival-rpc <url>]
-  blackbox verify <file> [--trust-key <k>] [--trust-head <block hash>]... [--trust-producers <hash>]...
+  blackbox build --agreement <a> [--out <file>] [--limit <n>] [--app <url>] [--trust-key <k>] [--trust-notary <c>:<a>] [--archival-rpc <url>]
+  blackbox verify <file> [--trust-key <k>] [--trust-notary <contract>:<account>] [--trust-head <block hash>]... [--trust-producers <hash>]...
                                                               (a Black Box recording; its log anchored against the notary read on chain)
   sealed-check --agreement <a>                                (--as buyer|vendor)
   watch --agreement <a> [--interval <s>] [--count <n>]
