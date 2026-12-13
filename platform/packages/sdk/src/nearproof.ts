@@ -5,7 +5,7 @@
 
 import { sha256 } from "@noble/hashes/sha2";
 import { ed25519 } from "@noble/curves/ed25519";
-import { baseDecode, baseEncode } from "near-api-js";
+import { base58Decode as baseDecode, base58Encode as baseEncode } from "./base58.js";
 import { fromBase64 } from "./bytes.js";
 
 /** One step of a Merkle path: the sibling hash and which side it is on. */

@@ -8,6 +8,7 @@ import { LINKS } from "../content/links"
 import { CHECKS, CIRCLE, RELEASE4, TESTNET, VERIFY_RAW, checkSummary, type CheckStatus } from "../content/testnet"
 import { ROWS, hashOf, normaliseId, verifyAgreement, type Result, type Row, type RowKey, type Seg } from "../lib/nearVerify"
 import { usePageMeta } from "../lib/meta"
+import { VerifyReceipt } from "./VerifyReceipt"
 import tl from "../styles/Timeline.module.css"
 import styles from "./Verify.module.css"
 
@@ -96,7 +97,7 @@ const rawOf = (id: string, checks: LiveCheck[]) => {
 }
 
 export function Verify() {
-  usePageMeta("Accord: Verify an agreement", "Check any Accord agreement from public data, with no account and no keys: the factory, the contract code, the access keys, the recipient and the record, read from NEAR testnet.")
+  usePageMeta("Accord: Verify an agreement", "Check any Accord agreement from public data, with no account and no keys: the factory, the contract code, the access keys, the recipient and the record, read from NEAR testnet. Or check one event from a receipt file, in this browser.")
   const [params, setParams] = useSearchParams()
   const [value, setValue] = useState(params.get("agreement") ?? TESTNET.agreement)
   const [id, setId] = useState(normaliseId(value))
@@ -161,7 +162,7 @@ export function Verify() {
 
   return (
     <div className={styles.page}>
-      <PageHero centered pill="Verify" title="Verify an agreement." lead="Check any Accord agreement from public data. No account, no keys." />
+      <PageHero centered pill="Verify" title="Verify an agreement." lead="Check any Accord agreement from public data, or one event from a receipt file. No account, no keys." />
 
       <section id="verify" className={`section ${styles.main}`}>
         <form className={styles.form} onSubmit={onSubmit} role="search">
@@ -268,6 +269,8 @@ export function Verify() {
             </details>
           )}
         </div>
+
+        <VerifyReceipt />
       </section>
     </div>
   )

@@ -18,6 +18,10 @@
     "./check": {
       "types": "./dist/check.d.ts",
       "default": "./dist/check.js"
+    },
+    "./receipt": {
+      "types": "./dist/receipt.d.ts",
+      "default": "./dist/receipt.js"
     }
   },
   "files": [

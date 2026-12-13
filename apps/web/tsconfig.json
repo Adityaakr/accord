@@ -12,7 +12,8 @@
     "resolveJsonModule": true,
     "allowImportingTsExtensions": true,
     "noUnusedLocals": false,
-    "types": ["vite/client"]
+    "types": ["vite/client"],
+    "paths": { "@accord/sdk/receipt": ["../../platform/packages/sdk/src/receipt.ts"] }
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["src", "test", "vite.config.ts"]
 }
