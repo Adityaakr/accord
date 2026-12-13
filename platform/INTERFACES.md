@@ -580,7 +580,7 @@ accord verify · <agreement>
 
 A check is `ok`, `partial` (part of it ran and passed, the detail names the part not run here), `FAIL` or `not checked`; `partial` and `not checked` never count as `ok`. An account that does not exist or does not run the agreement code prints one line, `verify: <account> is not an Accord agreement`, and exits `1`.
 
-The `release` check is `ok` only when `outlayer-verify` proves all three job keys' pubkey runs (exit `0`), `FAIL` when any run fails a layer or ran other code, and `not checked` without the tool. The CLI, `/api/verify/<id>` and `accord_verify` run the same step (`@accord/sdk/node`); the two servers cache it per job run with a 30 s timeout.
+The `release` check is `ok` only when `outlayer-verify` proves all three job keys' pubkey runs (exit `0` with the `input` and `output` layers returned; an exit `0` without them is `not checked`), `FAIL` when any run fails a layer or ran other code, and `not checked` without the tool. The CLI, `/api/verify/<id>` and `accord_verify` run the same step (`@accord/sdk/node`); the two servers cache it per job run with a 30 s timeout.
 
 `make verify` fetches NEAR AI's attestation report without a key when the endpoint allows it (it did on 31 Oct); otherwise it uses `NEARAI_API_KEY` if set, or the hosted relay at `/api/verify/<id>` with a nonce it generates itself, and prints which.
 
