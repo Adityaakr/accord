@@ -130,6 +130,28 @@ export function rejectDelegate(d: DecodedDelegate, p: RelayPolicy): string | nul
   return "the relayer only carries calls into Accord";
 }
 
+/**
+ * What the relayer will carry, as data: sealed into the receipt log as `service:relayer#policy` whenever it changes
+ * (./relay.ts), so a change to who the relayer pays gas for is on the record. It states the rules `rejectDelegate`
+ * applies; change both together.
+ */
+export function relayPolicyRecord(p: Omit<RelayPolicy, "height">, relayer: { account: string; public_key: string }) {
+  return {
+    relayer,
+    pairs: policyPairs({ ...p, height: 0n }),
+    board: p.board ?? null,
+    max_gas: MAX_GAS.toString(),
+    max_ahead_blocks: MAX_AHEAD.toString(),
+    one_call_per_delegate: true,
+    carries: {
+      factory: { methods: ["create_agreement"], max_deposit_yocto: "1" },
+      agreement: { methods: "any except act", max_deposit_yocto: "1" },
+      board: { methods: ["link_agreement"], max_deposit_yocto: "0" },
+      token: { methods: ["ft_transfer_call"], deposit_yocto: "1", receiver: "an agreement of the token's own factory" },
+    },
+  };
+}
+
 export type Status = { SuccessValue?: string; SuccessReceiptId?: string; Failure?: unknown };
 interface RawOutcome { id: string; outcome: { executor_id: string; receipt_ids: string[]; status: Status } }
 export interface RawTx { status: Status; transaction: { hash: string }; transaction_outcome: RawOutcome; receipts_outcome: RawOutcome[] }
