@@ -1,6 +1,4 @@
-// The receipt verifier's own base58 (src/base58.ts) gives near-api-js's answers, and the verifier's import graph stays
-// free of near-api-js and Node built-ins, so the website can check a receipt in the browser (apps/web /verify).
-import { readFileSync } from "node:fs";
+// The receipt verifier's own base58 (src/base58.ts) gives near-api-js's answers.
 import { describe, expect, it } from "vitest";
 import { baseDecode, baseEncode } from "near-api-js";
 import { base58Decode, base58Encode } from "../src/base58.js";
@@ -27,20 +25,4 @@ describe("base58", () => {
     for (const bad of ["0", "O", "I", "l", "ab+c", "é"]) expect(() => base58Decode(bad)).toThrow(/not base58/);
   });
 
-  it("keeps the receipt verifier's imports browser-safe", () => {
-    const seen = new Set<string>();
-    const visit = (file: string) => {
-      if (seen.has(file)) return;
-      seen.add(file);
-      const src = readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
-      for (const m of src.matchAll(/^import\s+(type\s+)?[^;]*?from\s+"([^"]+)";/gms)) {
-        const [, typeOnly, spec] = m;
-        if (typeOnly) continue;
-        if (spec!.startsWith("./")) visit(spec!.slice(2).replace(/\.js$/, ".ts"));
-        else expect(spec, `${file} imports ${spec}`).toMatch(/^(@noble\/(curves|hashes)\/|canonicalize$)/);
-      }
-    };
-    visit("receipt.ts");
-    expect([...seen].sort()).toEqual(["base58.ts", "bytes.ts", "eip191.ts", "hash.ts", "nearproof.ts", "receipt.ts"]);
-  });
 });

@@ -39,6 +39,8 @@ const [r] = await new ReceiptBuilder({ network: "testnet" }).forTransaction("a13
 verifyReceipt(r).ok; // true; pure, no network
 ```
 
+An outside app, a browser app included, can import the verifier alone: `import { verifyReceipt, receiptsIn } from "@accord/sdk/receipt";`. That entry point is browser-safe: it imports only `@noble/curves`, `@noble/hashes` and `canonicalize`, no near-api-js and no Node built-ins.
+
 ## What a receipt holds
 
 | Part | What | From |
