@@ -23,3 +23,4 @@ export * from "./eip191.js";
 export * from "./receipt.js";
 export * from "./receiptbuild.js";
 export * from "./nep413.js";
+export * from "./receiptlog.js";
