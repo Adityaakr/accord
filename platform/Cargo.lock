@@ -78,6 +78,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "accord-notary"
+version = "0.1.0"
+dependencies = [
+ "near-sdk",
+ "serde_json",
+]
+
+[[package]]
 name = "accord-observer"
 version = "0.1.0"
 dependencies = [
