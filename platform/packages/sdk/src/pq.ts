@@ -8,6 +8,7 @@
 
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa";
 import { jcs, sha256Hex } from "./hash.js";
+import { PINNED_PQ_KEYS } from "./pq-keys.js";
 
 export const PQ_PUBKEY_BYTES = 1952;
 export const PQ_SIGNATURE_BYTES = 3309;
@@ -15,10 +16,11 @@ export const PQ_SIGNATURE_BYTES = 3309;
 export type PqJob = "sealed_table" | "payee" | "observer";
 
 /**
- * ML-DSA-65 public keys (base64) per factory and release, as each job's `pq_pubkey` run published them. A release
- * before 8 has none. Filled in when a release is cut; a release not listed here reads `sig_pq` as not checked.
+ * ML-DSA-65 public keys (base64) per factory and release, as each job's `pq_pubkey` run published them
+ * (fixtures/releases/<factory>/<n>/pq.json). A release before 8 has none; a release not listed here reads `sig_pq`
+ * as not checked.
  */
-export const PQ_KEYS: Record<string, Record<number, Partial<Record<PqJob, string>>>> = {};
+export const PQ_KEYS: Record<string, Record<number, Partial<Record<PqJob, string>>>> = PINNED_PQ_KEYS;
 
 const fromB64 = (s: string): Uint8Array => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
