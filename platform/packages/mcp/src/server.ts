@@ -37,9 +37,9 @@ export function buildServer(deps: McpDeps, flags: EnvFlags, secrets: readonly st
 /** Seals a call to a tool that signs into the receipt log, when there is one. A failure to seal is reported on stderr
  *  and never changes the tool's answer: the transaction is already on chain either way. */
 async function sealCall(deps: McpDeps, tool: ToolDef, args: Record<string, unknown>, outcome: { value?: unknown; error?: string }, secrets: readonly string[]) {
-  if (!deps.receipts || tool.needs === "nothing") return;
+  if (!deps.receiptLog || tool.needs === "nothing") return;
   try {
-    await deps.receipts.append(toolCallRecord(tool.name, args, outcome, deps.receipts.actor, deps.receipts.model));
+    await deps.receiptLog.append(toolCallRecord(tool.name, args, outcome, deps.receiptLog.actor, deps.receiptLog.model));
   } catch (e) {
     process.stderr.write(`receipt not sealed for ${tool.name}: ${redact(e instanceof Error ? e.message : String(e), secrets)}\n`);
   }

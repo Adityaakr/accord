@@ -1,6 +1,6 @@
 # The receipt log: off-chain changes and model calls, sealed and anchored on NEAR
 
-What an agent may do inside an agreement is enforced and recorded on chain; `accord.receipt.v1` (`platform/INTERFACES.md` section 16) turns any of those events into a file anyone can check. Some changes happen off chain: how Accord's own agent and keeper are configured, what the relayer will pay gas for, which model and prompt answered the tender draft, what the demo agent decided for each message, who changed a member's role. The receipt log records those where they happen.
+What an agent may do inside an agreement is enforced and recorded on chain; [`receipts.md`](receipts.md) (`accord.receipt.v1`) turns any of those events into a file anyone can check. Some changes happen off chain: how Accord's own agent and keeper are configured, what the relayer will pay gas for, which model and prompt answered the tender draft, what the demo agent decided for each message, who changed a member's role. The receipt log records those where they happen.
 
 Format and fields: [`platform/INTERFACES.md`](../platform/INTERFACES.md) section 15a. Why it is built this way: [`platform/DECISIONS.md`](../platform/DECISIONS.md) section 42.
 

@@ -48,7 +48,7 @@ export interface McpDeps {
    * Present only when ACCORD_RECEIPT_LOG is set: each call to a tool that signs is sealed there (./receipts.ts), with
    * the model ACCORD_AGENT_MODEL names as the one deciding.
    */
-  receipts?: { append(record: import("@accord/sdk").LogRecord): Promise<unknown>; actor: import("@accord/sdk").Actor; model: string | null };
+  receiptLog?: { append(record: import("@accord/sdk").LogRecord): Promise<unknown>; actor: import("@accord/sdk").Actor; model: string | null };
   /** Present only when ACCORD_PRINCIPAL_KEY and ACCORD_PRINCIPAL_ACCOUNT are set. */
   principal?: {
     account: string;

@@ -32,13 +32,13 @@ const receiptLog = receiptLogFromEnv(env);
 if (receiptLog) {
   const actor = { service: "mcp", ...(deps.agent ? { account: deps.agent.agreement, public_key: deps.agent.publicKey } : {}) };
   const model = env.ACCORD_AGENT_MODEL?.trim() || null;
-  deps.receipts = { append: (r) => receiptLog.append(r), actor, model };
+  deps.receiptLog = { append: (r) => receiptLog.append(r), actor, model };
   const sealed = await receiptLog.sealConfig(`mcp:${deps.agent?.publicKey ?? "keyless"}#tools`, {
     tools: toolsFor(flags).map((t) => t.name), model,
     agent: deps.agent ? { agreement: deps.agent.agreement, public_key: deps.agent.publicKey } : null,
     principal: deps.principal?.account ?? null, bidder: deps.bidder?.id ?? null,
   }, actor);
-  log(`accord-mcp · receipts in ${receiptLog.file}${sealed ? ` · configuration sealed at ${sealed.seq}` : ""}`);
+  log(`accord-mcp · receipt log in ${receiptLog.file}${sealed ? ` · configuration sealed at ${sealed.seq}` : ""}`);
 }
 
 const httpPort = flag("http");

@@ -24,7 +24,7 @@ function deps(log: FileReceiptLog): McpDeps {
     preflight: async () => ({ rating: "allow", reasons: [], approvedByBuyer: false, signals: {}, sources: {} }) as unknown as PreflightResult,
     verify: async () => ({ agreement: AGREEMENT, checks: [], ok: 0, partial: 0, failed: 0, notChecked: 0 }),
     agent: { agreement: AGREEMENT, publicKey: "ed25519:AgentPub", pay: async () => ({ status: "sent", txHash: "TXPAY" }), requestException: async () => ({ status: "exception_requested", seq: 1 }) },
-    receipts: { append: (r) => log.append(r), actor: { service: "mcp", account: AGREEMENT }, model: "my-model" },
+    receiptLog: { append: (r) => log.append(r), actor: { service: "mcp", account: AGREEMENT }, model: "my-model" },
   };
 }
 
