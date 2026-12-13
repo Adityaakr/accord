@@ -143,6 +143,9 @@ importers:
 
   packages/store:
     dependencies:
+      '@accord/sdk':
+        specifier: workspace:*
+        version: link:../sdk
       pg:
         specifier: 8.23.1
         version: 8.23.1
