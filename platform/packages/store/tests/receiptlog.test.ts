@@ -50,7 +50,7 @@ describe("receipt log (file store)", () => {
 
   it("seals a role change as an agent-permission change with before and after", async () => {
     const o = await s.org.create("Acme", "acme.com", "alice.testnet");
-    const inv = await s.org.invite(o.id, "viewer", "alice.testnet");
+    const inv = await s.org.invite(o.id, "viewer", "alice.testnet", { email: "bob@acme.com" });
     await s.org.acceptInvite(inv.token, "bob.testnet");
     await s.org.setRole(o.id, "bob.testnet", "approver", "alice.testnet");
     const changes = (await s.receipts.list()).filter((e) => e.record.schema === "accord.change.v1" && e.record.ref === `org:${o.id}#member:bob.testnet`);
@@ -58,6 +58,8 @@ describe("receipt log (file store)", () => {
     const [joined, promoted] = changes.map((e) => e.record as import("@accord/sdk").ChangeRecord);
     expect(joined!.before_hash).toBeNull();
     expect(promoted!.before_hash).toBe(joined!.after_hash);
+    // the invitation is sealed with the invitee's address hashed, never the address itself
+    expect(JSON.stringify(await s.receipts.list())).not.toContain("bob@acme.com");
   });
 
   it("seals a service configuration at boot and only again when it changes", async () => {

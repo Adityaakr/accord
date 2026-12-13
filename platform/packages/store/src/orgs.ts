@@ -95,6 +95,13 @@ function inviteRow(r: Record<string, unknown>): Invite {
   };
 }
 
+/** An audit detail as sealed: an invitee's email address is replaced by its sha256, so the log carries no address. */
+function sealedDetail(detail: unknown): unknown {
+  if (!detail || typeof detail !== "object" || !("email" in detail)) return detail;
+  const { email, ...rest } = detail as Record<string, unknown>;
+  return { ...rest, email_sha256: typeof email === "string" ? createHash("sha256").update(email.trim().toLowerCase()).digest("hex") : null };
+}
+
 /** A member's role before and after an audited action, when the action changes one (null: removed or none yet). */
 function roleChange(actor: string, action: string, detail: unknown): { account: string; before: string | null; after: string | null } | null {
   const d = (detail ?? {}) as Record<string, unknown>;
@@ -128,7 +135,7 @@ export function orgs(b: Backend) {
         before_hash: role.before === null ? null : commitValue({ role: role.before }), after_hash: commitValue({ role: role.after }),
         after: { role: role.after, audit_id: id, action }, actor: { service: "app", account: actor }, at,
       }
-      : { schema: "accord.action.v1", kind: "org.audit", ref: `org:${orgId}`, data: { audit_id: id, action, detail }, actor: { service: "app", account: actor }, at });
+      : { schema: "accord.action.v1", kind: "org.audit", ref: `org:${orgId}`, data: { audit_id: id, action, detail: sealedDetail(detail) }, actor: { service: "app", account: actor }, at });
   }
 
   async function membership(account: string): Promise<{ org: Org; member: Member } | null> {
