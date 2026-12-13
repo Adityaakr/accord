@@ -379,7 +379,7 @@ write(join(DIST, "facts.json"), JSON.stringify({
 }, null, 2) + "\n")
 
 /* /.well-known/mcp.json: describes the hosted, keyless MCP server the app serves at /app/mcp, for clients that discover
-   MCP servers by domain. The same seven read tools as a keyless @accord/mcp (platform/packages/mcp/src/tools.ts). */
+   MCP servers by domain. The same eleven read tools as a keyless @accord/mcp (platform/packages/mcp/src/tools.ts). */
 write(join(DIST, ".well-known", "mcp.json"), JSON.stringify(MCP_CARD, null, 2) + "\n")
 
 /* sitemap.xml and robots.txt */

@@ -16,16 +16,16 @@ accord fund-quote · a6.accord-v2.testnet · total 35.50 tUSDC · NEAR Intents 1
   scope     1Click runs on NEAR mainnet only: this prices the same total on mainnet; a testnet agreement cannot receive it
 ```
 
-**MCP server** (`@accord/mcp`, stdio by default). With no key in the environment it serves 9 read-only tools: `accord_tender_jobs`, `accord_tender_job`, `accord_list_agreements`, `accord_get_agreement`, `accord_due_items`, `accord_preflight`, `accord_refusals`, `accord_receipts` and `accord_verify`. The paying, principal and bidding tools appear only when their keys are set ([`platform/INTERFACES.md`](../platform/INTERFACES.md) section 12).
+**MCP server** (`@accord/mcp`, stdio by default). With no key in the environment it serves 11 read-only tools: `accord_tender_jobs`, `accord_tender_job`, `accord_list_agreements`, `accord_get_agreement`, `accord_due_items`, `accord_preflight`, `accord_refusals`, `accord_receipts`, `accord_verify`, `accord_get_receipt` and `accord_verify_receipt`. The paying, principal and bidding tools appear only when their keys are set ([`platform/INTERFACES.md`](../platform/INTERFACES.md) section 12).
 
 ```bash
 ACCORD_FACTORY=accord-v2.testnet pnpm --silent --filter @accord/mcp dev            # stdio
 ACCORD_FACTORY=accord-v2.testnet pnpm --silent --filter @accord/mcp dev -- --http 3333   # streamable HTTP at http://127.0.0.1:3333/mcp
 ```
 
-On start it prints `accord-mcp · 9 tools · agent off · principal off` on stderr. An MCP client config runs the first command with `cwd` set to `platform/`.
+On start it prints `accord-mcp · 11 tools · agent off · principal off` on stderr. An MCP client config runs the first command with `cwd` set to `platform/`.
 
-**Without cloning.** A hosted, keyless, read-only MCP server at `https://accordweb-production.up.railway.app/app/mcp` (streamable HTTP; the 9 read tools; any origin; 60 requests a minute per IP). The site describes it at [`/.well-known/mcp.json`](https://accordweb-production.up.railway.app/.well-known/mcp.json):
+**Without cloning.** A hosted, keyless, read-only MCP server at `https://accordweb-production.up.railway.app/app/mcp` (streamable HTTP; the 11 read tools; any origin; 60 requests a minute per IP). The site describes it at [`/.well-known/mcp.json`](https://accordweb-production.up.railway.app/.well-known/mcp.json):
 
 ```json
 { "mcpServers": { "accord": { "type": "http", "url": "https://accordweb-production.up.railway.app/app/mcp" } } }

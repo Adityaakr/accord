@@ -5,7 +5,8 @@
 import { z } from "zod";
 import {
   NOT_AN_AGREEMENT, guardedPay, isAccountId, type ActResult, type AgreementClient, type AgreementRecord, type Mandate, type PreflightResult,
-  TENDER_TOKENS, type TenderJob, type TxResult, type VerifyReport,
+  TENDER_TOKENS, receiptsIn, verifyReceipt, type AccordReceipt, type ReceiptVerdict, type TenderJob, type TxResult,
+  type VerifyReport,
 } from "@accord/sdk";
 
 export type Needs = "nothing" | "agent" | "principal" | "bidder";
@@ -26,6 +27,10 @@ export interface McpDeps {
     publicKey: string;
     pay(p: { item: number; amount: string; recipient: string; memo?: string }): Promise<ActResult>;
     requestException(e: { item: number; amount: string; waiveEvidence: boolean; reason: string }): Promise<ActResult>;
+  };
+  /** Builds `accord.receipt.v1` receipts from public chain data (an archival RPC); keyless, read only. */
+  receipts?: {
+    forTransaction(agreement: string, tx: string, o?: { only?: { receiptId: string; logIndex: number } }): Promise<AccordReceipt[]>;
   };
   /** The open tender board (contracts/tender-board): read only. */
   tender?: { board: string; jobs(limit?: number): Promise<TenderJob[]>; job(id: number): Promise<TenderJob | null> };
@@ -145,6 +150,18 @@ const withToken = (j: TenderJob) => {
   const t = TENDER_TOKENS.find((x) => x.id === j.token);
   return { ...j, token_info: t ? { symbol: t.symbol, decimals: t.decimals } : { symbol: null, decimals: null } };
 };
+
+/** Verifies one receipt with no network (verifyReceipt never throws: a malformed receipt fails binding). */
+export function verdictOf(r: AccordReceipt): ReceiptVerdict {
+  return verifyReceipt(r);
+}
+
+const receiptsOf = (d: McpDeps) => {
+  if (!d.receipts) throw new Error("building receipts is not configured on this server");
+  return d.receipts;
+};
+const txHash = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/, "a NEAR transaction hash (base58)");
+const receiptObject = z.record(z.string(), z.unknown());
 
 export const TOOLS: ToolDef[] = [
   {
@@ -293,6 +310,33 @@ export const TOOLS: ToolDef[] = [
     needs: "nothing",
     input: { agreement: account },
     run: (a, d) => d.verify(a.agreement as string),
+  },
+  {
+    name: "accord_get_receipt",
+    description: "Portable accord.receipt.v1 receipts for the Accord events one transaction emitted from the agreement (or only the event at `receipt_id` and `log_index`), built from public chain data: the NEP-297 event, its transaction, the signed enclave job output where there is one, the release, and NEAR light-client proofs under a final head with its block producers. Returns the receipts and each one's verdict over seven domains (binding, signature, inclusion, witnesses, attestation, enclave, anchor; pass, fail or absent). Anyone can check a receipt later with no network (accord_verify_receipt, or `accord receipt verify <file>`). Reads an archival RPC: a few seconds per receipt.",
+    needs: "nothing",
+    input: { agreement: account, tx: txHash, receipt_id: txHash.optional(), log_index: z.number().int().min(0).optional() },
+    run: async (a, d) => {
+      const receiptId = a.receipt_id as string | undefined;
+      const logIndex = a.log_index as number | undefined;
+      if ((receiptId === undefined) !== (logIndex === undefined)) throw new Error("receipt_id and log_index go together");
+      const receipts = await receiptsOf(d).forTransaction(a.agreement as string, a.tx as string,
+        receiptId !== undefined ? { only: { receiptId, logIndex: logIndex! } } : {});
+      if (!receipts.length) throw new Error(`${a.agreement as string} emitted no Accord event${receiptId !== undefined ? ` at log ${logIndex!} of receipt ${receiptId}` : ""} in transaction ${a.tx as string}`);
+      return { receipts, verdicts: receipts.map(verdictOf) };
+    },
+  },
+  {
+    name: "accord_verify_receipt",
+    description: "Check an accord.receipt.v1 receipt (or an accord.receipts.v1 bundle, or an array of receipts) with no network: every answer comes from the receipt itself. `ok` is true when binding and inclusion pass and signature, attestation and enclave do not fail; witnesses pass when the head's approvals verify against the block producers the receipt names (compare the head with any NEAR node to trust it).",
+    needs: "nothing",
+    input: { receipt: z.union([receiptObject, z.array(receiptObject)]) },
+    run: async (a) => {
+      const list = receiptsIn(a.receipt);
+      if (!list.length) throw new Error("no receipts given");
+      const verdicts = list.map(verdictOf);
+      return { ok: verdicts.every((v) => v.ok), verdicts };
+    },
   },
   {
     name: "accord_seal_mandate",

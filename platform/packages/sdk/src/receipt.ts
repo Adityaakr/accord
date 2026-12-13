@@ -189,8 +189,11 @@ export function changeFor(event: string, d: Record<string, unknown>, agreement: 
 // ---------------------------------------------------------------------------------------------------------------
 // Verification.
 
-/** CooL's statuses: `pass`, `fail`, `absent` (nothing to check for this record), `pending` (not settled yet). */
-export type ReceiptStatus = "pass" | "fail" | "absent" | "pending";
+/**
+ * `pass`, `fail`, or `absent` (nothing to check for this record). CooL also has `pending` (an anchor not yet in
+ * Bitcoin); a NEAR block is final before the receipt is built, so v1 never needs it.
+ */
+export type ReceiptStatus = "pass" | "fail" | "absent";
 export const RECEIPT_DOMAINS = ["binding", "signature", "inclusion", "witnesses", "attestation", "enclave", "anchor"] as const;
 export type ReceiptDomain = (typeof RECEIPT_DOMAINS)[number];
 
@@ -212,6 +215,7 @@ export interface VerifyReceiptOptions {
   trustProducers?: string[];
 }
 
+const JOB_NAMES: Record<JobName, string> = { sealed_table: "Sealed Table", payee: "Payee", observer: "observer" };
 const short = (s: string, n = 8) => (s.length > n + 2 ? `${s.slice(0, n)}…` : s);
 
 function verifyEd25519Text(output: Record<string, unknown>, publicKey: string): boolean {
@@ -240,7 +244,20 @@ function verifiedModelKeys(model: Record<string, unknown>): { keys: string[]; wh
 }
 
 /** Checks one receipt with no network: every answer comes from the file and the options. */
+/**
+ * Checks a receipt in the seven domains with no network. Never throws: a file that is not a well-formed receipt is a
+ * verdict whose `binding` fails.
+ */
 export function verifyReceipt(r: AccordReceipt, opts: VerifyReceiptOptions = {}): ReceiptVerdict {
+  try {
+    return checkReceipt(r, opts);
+  } catch (e) {
+    const domains = RECEIPT_DOMAINS.map((d): DomainResult => ({ name: d, status: d === "binding" ? "fail" : "absent", detail: d === "binding" ? `malformed receipt: ${(e as Error).message}` : "not checked: the receipt is malformed" }));
+    return { ok: false, binding_hash: String((r as { binding_hash?: unknown } | null)?.binding_hash ?? ""), record: { event: "", ref: "", agreement: "", tx_hash: "", block_height: null }, head: null, domains };
+  }
+}
+
+function checkReceipt(r: AccordReceipt, opts: VerifyReceiptOptions): ReceiptVerdict {
   const out: DomainResult[] = [];
   const add = (name: ReceiptDomain, status: ReceiptStatus, detail: string) => out.push({ name, status, detail });
   const rec = r?.record;
@@ -331,7 +348,7 @@ export function verifyReceipt(r: AccordReceipt, opts: VerifyReceiptOptions = {})
     const sigOk = !!key && verifyEd25519Text(job, key);
     const sigProblems: string[] = [];
     if (!key) sigProblems.push("no release key to check the output against");
-    else if (!sigOk) sigProblems.push(`the ${rec.job.name.replace("_", " ")} output's signature does not verify with ${short(key, 16)}`);
+    else if (!sigOk) sigProblems.push(`the ${JOB_NAMES[rec.job.name]} output's signature does not verify with ${short(key, 16)}`);
     const model = job.model as Record<string, unknown> | undefined;
     const responses = (job.responses as ResponseRecord[] | undefined) ?? [];
     const modelId = typeof model?.id === "string" ? model.id : "";
@@ -343,7 +360,7 @@ export function verifyReceipt(r: AccordReceipt, opts: VerifyReceiptOptions = {})
     }
     if (rec.job.name === "sealed_table" && job.outcome === "terms" && jcsSha256(job.terms) !== job.terms_hash) sigProblems.push("terms_hash is not sha256(JCS(terms))");
     add("signature", sigProblems.length ? "fail" : "pass", sigProblems.length ? sigProblems.join(" · ")
-      : `${rec.job.name.replace("_", " ")} output signed by ${short(key!, 16)} (ed25519 over JCS)${responses.length ? ` · ${responses.length} model response${responses.length === 1 ? "" : "s"}, each EIP-191 signature recovered to its recorded signer` : ""}${job.outcome === "terms" ? " · terms_hash recomputed" : ""}`);
+      : `${JOB_NAMES[rec.job.name]} output signed by ${short(key!, 16)} (ed25519 over JCS)${responses.length ? ` · ${responses.length} model response${responses.length === 1 ? "" : "s"}, each EIP-191 signature recovered to its recorded signer` : ""}${job.outcome === "terms" ? " · terms_hash recomputed" : ""}`);
 
     // enclave: the key is the release's for that job, and the output is about this agreement and this event.
     const enc: string[] = [];
@@ -360,7 +377,7 @@ export function verifyReceipt(r: AccordReceipt, opts: VerifyReceiptOptions = {})
     if (rec.event === "observation_recorded" && (job.period !== rec.data.period || job.slot !== rec.data.slot)) enc.push("the observation is for another period or slot");
     const jr = release?.[rec.job.name];
     add("enclave", enc.length || !sigOk ? "fail" : "pass", enc.length ? enc.join(" · ") : !sigOk ? "the output is not signed by the release's job key"
-      : `release ${release!.version} of ${release!.factory} names this ${rec.job.name.replace("_", " ")} key, from pubkey run ${jr!.pubkey_task_id} of wasm ${short(jr!.wasm_hash, 8)} (the release record as read from the factory when the receipt was built; make verify checks that run with outlayer-verify)`);
+      : `release ${release!.version} of ${release!.factory} names this ${JOB_NAMES[rec.job.name]} key, from pubkey run ${jr!.pubkey_task_id} of wasm ${short(jr!.wasm_hash, 8)} (the release record as read from the factory when the receipt was built; make verify checks that run with outlayer-verify)`);
 
     // attestation: for a negotiation, the run's model attestation the enclave verified and signed.
     if (rec.job.name !== "sealed_table" || !model) add("attestation", "absent", "no model ran for this event");

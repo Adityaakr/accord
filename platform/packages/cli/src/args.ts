@@ -3,16 +3,23 @@
 export interface ParsedArgs {
   positionals: string[];
   flags: Map<string, string | true>;
+  /** Every value a flag was given, in order, for flags that may repeat (`--trust-head a --trust-head b`). */
+  repeated?: Map<string, string[]>;
 }
 
 /** Flags that never take a value. Every other `--flag` takes the next word. */
 export const BOOLEAN_FLAGS = new Set([
-  "json", "raw", "help", "pay", "close", "waive-evidence", "acknowledge-warnings", "mutual", "wait",
+  "json", "raw", "help", "pay", "close", "waive-evidence", "acknowledge-warnings", "mutual", "wait", "all",
 ]);
 
 export function parseArgv(argv: readonly string[]): ParsedArgs {
   const positionals: string[] = [];
   const flags = new Map<string, string | true>();
+  const repeated = new Map<string, string[]>();
+  const set = (name: string, value: string) => {
+    flags.set(name, value);
+    repeated.set(name, [...(repeated.get(name) ?? []), value]);
+  };
   for (let i = 0; i < argv.length; i++) {
     const word = argv[i]!;
     if (word === "--") {
@@ -30,7 +37,7 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
     const body = word.slice(2);
     const eq = body.indexOf("=");
     if (eq >= 0) {
-      flags.set(body.slice(0, eq), body.slice(eq + 1));
+      set(body.slice(0, eq), body.slice(eq + 1));
       continue;
     }
     if (BOOLEAN_FLAGS.has(body)) {
@@ -41,10 +48,10 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
     if (next === undefined || (next.startsWith("--") && next.length > 2)) {
       throw new Error(`--${body} needs a value`);
     }
-    flags.set(body, next);
+    set(body, next);
     i++;
   }
-  return { positionals, flags };
+  return { positionals, flags, repeated };
 }
 
 export function flagString(args: ParsedArgs, name: string): string | undefined {
@@ -52,6 +59,13 @@ export function flagString(args: ParsedArgs, name: string): string | undefined {
   if (v === undefined) return undefined;
   if (v === true) throw new Error(`--${name} needs a value`);
   return v;
+}
+
+/** Every value of a flag that may repeat; each value may also list several, comma-separated. */
+export function flagStrings(args: ParsedArgs, name: string): string[] {
+  const all = args.repeated?.get(name) ?? (typeof args.flags.get(name) === "string" ? [args.flags.get(name) as string] : []);
+  if (args.flags.get(name) === true) throw new Error(`--${name} needs a value`);
+  return all.flatMap((v) => v.split(",")).map((v) => v.trim()).filter(Boolean);
 }
 
 export function flagBool(args: ParsedArgs, name: string): boolean {

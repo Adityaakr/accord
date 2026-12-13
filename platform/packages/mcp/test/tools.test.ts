@@ -1,15 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { ActResult, AgreementRecord, PreflightResult, Rating } from "@accord/sdk";
+import { ReceiptBuilder, jcs, type AccordReceipt, type ActResult, type AgreementRecord, type PreflightResult, type Rating, type ReceiptVerdict } from "@accord/sdk";
 import { buildServer } from "../src/server.js";
 import { LIST_DEFAULT, TOOLS, envFlags, toolsFor, type McpDeps } from "../src/tools.js";
 
 const AGREEMENT = "a7.accord-v1.testnet";
 const READ = [
   "accord_tender_jobs", "accord_tender_job", "accord_list_agreements", "accord_get_agreement", "accord_due_items", "accord_preflight", "accord_refusals",
-  "accord_receipts", "accord_verify",
+  "accord_receipts", "accord_verify", "accord_get_receipt", "accord_verify_receipt",
 ];
 const PAY = ["accord_pay", "accord_request_exception"];
 const BID = ["accord_tender_bid", "accord_tender_reveal", "accord_tender_award"];
@@ -192,5 +194,90 @@ describe("tender tools", () => {
   it("bid, reveal and award appear only with ACCORD_BIDDER_SEED", () => {
     expect(toolsFor(envFlags({})).map((t) => t.name)).not.toContain("accord_tender_bid");
     expect(toolsFor(envFlags({ ACCORD_BIDDER_SEED: "01".repeat(32) })).map((t) => t.name).sort()).toEqual([...READ, ...BID].sort());
+  });
+});
+
+describe("receipt tools", () => {
+  interface Fixture { network: "testnet"; agreement: string; txs: string[]; built_at: string; calls: Record<string, unknown> }
+  const fixture = JSON.parse(readFileSync(fileURLToPath(new URL("../../sdk/test/fixtures/receipts/a13-revoke.json", import.meta.url)), "utf8")) as Fixture;
+  // every RPC answer comes from the recorded run, so the receipts are real and built offline
+  const builder = () => new ReceiptBuilder({
+    network: fixture.network,
+    now: () => fixture.built_at,
+    call: async <T>(method: string, params: object): Promise<T> => {
+      const key = jcs({ method, params });
+      if (!(key in fixture.calls)) throw new Error(`no recorded answer for ${key}`);
+      return fixture.calls[key] as T;
+    },
+  });
+  const tool = (name: string) => TOOLS.find((t) => t.name === name)!;
+  type Built = { receipts: AccordReceipt[]; verdicts: ReceiptVerdict[] };
+  const asked: unknown[] = [];
+  const withReceipts = (): McpDeps => ({
+    ...fakeDeps("allow").deps,
+    receipts: { forTransaction: (a, tx, o) => { asked.push(o ?? {}); return builder().forTransaction(a, tx, o); } },
+  });
+  let built: Built;
+  beforeAll(async () => {
+    built = await tool("accord_get_receipt").run({ agreement: fixture.agreement, tx: fixture.txs[0] }, withReceipts()) as Built;
+  });
+
+  it("both are keyless read tools", () => {
+    expect(tool("accord_get_receipt").needs).toBe("nothing");
+    expect(tool("accord_verify_receipt").needs).toBe("nothing");
+  });
+  it("accord_get_receipt builds the transaction's receipts and returns each verdict", () => {
+    expect(built.receipts.length).toBeGreaterThan(0);
+    expect(built.verdicts).toHaveLength(built.receipts.length);
+    expect(built.verdicts.every((v) => v.ok)).toBe(true);
+    expect(built.receipts[0]!.schema).toBe("accord.receipt.v1");
+  });
+  it("accord_get_receipt passes one event through, and refuses half a selection", async () => {
+    const r = built.receipts[0]!;
+    asked.length = 0;
+    const one = await tool("accord_get_receipt").run({ agreement: fixture.agreement, tx: fixture.txs[0], receipt_id: r.record.chain.receipt_id, log_index: r.record.chain.log_index }, withReceipts()) as Built;
+    expect(asked).toEqual([{ only: { receiptId: r.record.chain.receipt_id, logIndex: r.record.chain.log_index } }]);
+    expect(one.receipts.map((x) => x.binding_hash)).toEqual([r.binding_hash]);
+    await expect(tool("accord_get_receipt").run({ agreement: fixture.agreement, tx: fixture.txs[0], log_index: 0 }, withReceipts())).rejects.toThrow("go together");
+  });
+  it("accord_get_receipt says so when the server cannot build receipts", async () => {
+    await expect(tool("accord_get_receipt").run({ agreement: fixture.agreement, tx: fixture.txs[0] }, fakeDeps("allow").deps)).rejects.toThrow("not configured");
+  });
+  it("accord_verify_receipt checks a receipt, a bundle and an array with no network", async () => {
+    const { deps } = fakeDeps("allow");
+    const r = built.receipts[0]!;
+    const one = await tool("accord_verify_receipt").run({ receipt: r }, deps) as { ok: boolean; verdicts: ReceiptVerdict[] };
+    expect(one.ok).toBe(true);
+    expect(one.verdicts[0]!.domains.find((x) => x.name === "binding")!.status).toBe("pass");
+    const bundle = await tool("accord_verify_receipt").run({ receipt: { schema: "accord.receipts.v1", receipts: [r, r] } }, deps) as { ok: boolean; verdicts: ReceiptVerdict[] };
+    expect(bundle.verdicts).toHaveLength(2);
+    const arr = await tool("accord_verify_receipt").run({ receipt: [r] }, deps) as { ok: boolean };
+    expect(arr.ok).toBe(true);
+  });
+  it("accord_verify_receipt fails a changed record and a non-receipt, without throwing", async () => {
+    const { deps } = fakeDeps("allow");
+    const bad = structuredClone(built.receipts[0]!);
+    const key = Object.keys(bad.record.data)[0]!;
+    bad.record.data[key] = "changed";
+    const v = await tool("accord_verify_receipt").run({ receipt: bad }, deps) as { ok: boolean; verdicts: ReceiptVerdict[] };
+    expect(v.ok).toBe(false);
+    expect(v.verdicts[0]!.domains.find((x) => x.name === "binding")!.status).toBe("fail");
+    const junk = await tool("accord_verify_receipt").run({ receipt: { schema: "accord.receipt.v1", record: {}, evidence: {}, inclusion: {} } }, deps) as { ok: boolean; verdicts: ReceiptVerdict[] };
+    expect(junk.ok).toBe(false);
+    expect(junk.verdicts[0]!.domains.find((x) => x.name === "binding")!.status).toBe("fail");
+  });
+  it("over MCP: the input schema takes an object or an array and refuses a bare string", async () => {
+    const { deps } = fakeDeps("allow");
+    const server = buildServer(deps, { agent: false, principal: false });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "0" });
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const r = await client.callTool({ name: "accord_verify_receipt", arguments: { receipt: built.receipts[0] } });
+    expect(JSON.parse((r.content as { text: string }[])[0]!.text)).toMatchObject({ ok: true });
+    const bad = await client.callTool({ name: "accord_verify_receipt", arguments: { receipt: "x" } });
+    expect(bad.isError).toBe(true);
+    const tx = await client.callTool({ name: "accord_get_receipt", arguments: { agreement: fixture.agreement, tx: "not a hash" } });
+    expect(tx.isError).toBe(true);
+    await client.close();
   });
 });

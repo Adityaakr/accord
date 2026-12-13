@@ -27,6 +27,7 @@ import { Activity, type Event } from "./Activity";
 import { currentStep } from "./pipeline";
 import { FundsExport } from "./FundsExport";
 import { Incident, type IncidentRefusal } from "./Incident";
+import { ReceiptsPanel } from "./ReceiptsPanel";
 import styles from "./room.module.css";
 
 /* The room's tabs (docs/build/PLATFORM.md §6). The tab lives in the URL (?tab=) so it survives the live refresh and can be
@@ -34,7 +35,7 @@ import styles from "./room.module.css";
    while executing, funds once settled. */
 const TABS = [
   ["terms", "Terms"], ["negotiation", "Negotiation"], ["recipient", "Recipient"], ["funds", "Funds"],
-  ["evidence", "Evidence"], ["activity", "Activity"], ["verify", "Verify"],
+  ["evidence", "Evidence"], ["activity", "Activity"], ["receipts", "Receipts"], ["verify", "Verify"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 const usd = (v: string | bigint) => formatUnits(v, 6, 2);
@@ -214,7 +215,7 @@ export default async function DealRoom({ params, searchParams }: { params: Promi
 
       {created === "1" && <InviteCard room={a.account} buyer={a.buyer} vendor={a.vendor} authority={a.vendor_authority} />}
 
-      {/* no prefetch: each tab is a full server render of the room from the chain, and seven of them on every refresh
+      {/* no prefetch: each tab is a full server render of the room from the chain, and eight of them on every refresh
           queued behind a busy RPC; a click renders the one tab asked for */}
       <nav className={styles.tabs} aria-label="Deal room sections">
         {TABS.map(([k, label]) => (
@@ -341,6 +342,8 @@ export default async function DealRoom({ params, searchParams }: { params: Promi
               <Activity agreement={a.account} now={now} symbol={sym} explorer={c.explorer} fallback={events} version={version} />
             </Panel>
           )}
+
+          {tab === "receipts" && <ReceiptsPanel agreement={a.account} now={now} version={version} />}
 
           {tab === "verify" && (
             <>

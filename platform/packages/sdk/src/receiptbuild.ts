@@ -60,6 +60,7 @@ export class ReceiptBuilder {
   private readonly read: RpcCall;
   private readonly now: () => string;
   private head?: Promise<{ head: LightClientBlock; hash: string; producers: BlockProducer[] }>;
+  private headAt = 0;
 
   constructor(o: ReceiptBuilderOptions) {
     this.network = o.network;
@@ -87,8 +88,14 @@ export class ReceiptBuilder {
     }).then((r) => JSON.parse(utf8(Uint8Array.from(r.result))) as T);
   }
 
-  /** A final head with approvals that verify against its epoch's producers; read once per builder. */
+  /**
+   * A final head with approvals that verify against its epoch's producers. Kept for `5` minutes, so one builder can
+   * serve a long-running caller: a transaction newer than the head is proven under a fresh one (proofs need the head
+   * to be later than the transaction's block).
+   */
   private finalHead() {
+    if (this.head && Date.now() - this.headAt > 300_000) this.head = undefined;
+    this.headAt = this.head ? this.headAt : Date.now();
     this.head ??= (async () => {
       for (let attempt = 0; attempt < 3; attempt++) {
         // ask from a block a little behind the final one: from the final block itself there may be nothing newer yet

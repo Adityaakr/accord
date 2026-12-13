@@ -25,8 +25,8 @@ function withCors(res: Response): Response {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
-/** Largest JSON-RPC body accepted; tool inputs are a few account ids. */
-export const MAX_BODY_BYTES = 64 * 1024;
+/** Largest JSON-RPC body accepted: tool inputs are a few account ids, except a receipt to verify (about 20 to 40 KB each). */
+export const MAX_BODY_BYTES = 512 * 1024;
 
 /**
  * Answers one MCP request. `deps` must be read-only (`readDeps`): the server is built with no agent and no principal,
@@ -47,7 +47,7 @@ export async function handleMcpRequest(req: Request, deps: McpDeps): Promise<Res
   }
   const readOnly: McpDeps = {
     listAgreements: deps.listAgreements, agreement: deps.agreement, preflight: deps.preflight, verify: deps.verify,
-    tokenSymbol: deps.tokenSymbol, tender: deps.tender,
+    tokenSymbol: deps.tokenSymbol, tender: deps.tender, receipts: deps.receipts,
   };
   const server = buildServer(readOnly, { agent: false, principal: false });
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

@@ -50,7 +50,7 @@ Then, in more depth:
 
 ## Use from an agent
 
-A keyless, read-only MCP server (9 tools, two of them for open tenders; stdio or HTTP), the `accord` CLI, the TypeScript SDK and `GET https://accordweb-production.up.railway.app/app/api/verify/<agreement>` as JSON. The exact commands are in [`README.md`](README.md#use-from-an-agent).
+A keyless, read-only MCP server (11 tools, two of them for open tenders; stdio or HTTP), the `accord` CLI, the TypeScript SDK and `GET https://accordweb-production.up.railway.app/app/api/verify/<agreement>` as JSON. The exact commands are in [`README.md`](README.md#use-from-an-agent).
 
 ## Where the claims are
 

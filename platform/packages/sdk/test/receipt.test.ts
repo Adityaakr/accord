@@ -158,6 +158,14 @@ describe("tampering fails the domain that covers it", () => {
     expect(status(v).enclave).toBe("fail");
   });
 
+  it("a half-formed receipt is a failed verdict, not an exception", () => {
+    const r = clone(a13[0]!) as unknown as { record: { chain?: unknown } };
+    delete r.record.chain;
+    const v = verifyReceipt(r as unknown as AccordReceipt);
+    expect(v.ok).toBe(false);
+    expect(status(v).binding).toBe("fail");
+  });
+
   it("a file that is not a receipt fails binding", () => {
     const v = verifyReceipt({ schema: "cool.receipt.v2" } as never);
     expect(v.ok).toBe(false);

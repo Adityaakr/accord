@@ -1,6 +1,6 @@
 // The real dependencies: the SDK over RPC; the agent and principal signers only when their variables are set.
 
-import { Accord, KeySigner, TENDER_BOARDS, TenderBoardClient, addBidSecret, bidderKey, isBoardId, nextNonce, preflight, prepareBid, secretFor, recordReleaseProof, verify, type Network, type ModelProof, type ReleaseProof } from "@accord/sdk";
+import { Accord, KeySigner, ReceiptBuilder, TENDER_BOARDS, TenderBoardClient, addBidSecret, bidderKey, isBoardId, nextNonce, preflight, prepareBid, secretFor, recordReleaseProof, verify, type Network, type ModelProof, type ReleaseProof } from "@accord/sdk";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
@@ -58,6 +58,10 @@ export function readDeps(accord: Accord, o: ReadOptions = {}): McpDeps {
       ...(second ? await accord.onFactory(second).listAgreements({ party }) : []),
     ],
     agreement: (id) => accord.agreement(id),
+    // A new builder per call: each reads a fresh final head, so a later transaction is never proven against an older one.
+    receipts: {
+      forTransaction: (agreement, tx, x) => new ReceiptBuilder({ network: accord.network, rpc: o.archivalRpc, readRpc: accord.chain.rpcUrl }).forTransaction(agreement, tx, x),
+    },
     preflight: (agreement, recipient) => preflight(accord, agreement, recipient, {
       archivalRpc: o.archivalRpc, approvalsUrl: o.approvalsUrl,
     }),
