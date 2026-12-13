@@ -38,12 +38,14 @@ export const HOLDS = [
 /** What a passing recording proves, and what it does not. Each line is inside GOAL.md's claims and their limits. */
 export const PROVES = [
   "Each on-chain entry is in a NEAR block approved by the block producers its receipt names, and says what the chain says: change one byte of its record and its binding check fails.",
-  "Each agent record hashes to the binding hash its log entry holds, and the entries chain to a head the notary holds on NEAR: an edited, removed or reordered record fails, even one re-sealed and re-chained, once a checkpoint read from the notary covers it.",
-  "Every check runs in your browser, or with the CLI: no account, no key, nothing uploaded. The only read is the notary's checkpoints, a view call to NEAR.",
+  "Each agent record hashes to the binding hash its log entry holds, and the entries chain to a head the notary holds on NEAR: an edited or reordered record the file holds fails, even one re-sealed and re-chained, once a checkpoint read from the notary covers it.",
+  "A left-out record is caught only by the completeness check: it reads the agreement's on-chain events and names each one without a receipt in the file as missing. Offline it reads not checked, and a left-out log record is not caught.",
+  "Every check runs in your browser, or with the CLI: no account, no key, nothing uploaded. The only reads are the notary's checkpoints, a view call to NEAR, and the agreement's event list from the app.",
 ] as const
 
 export const DOES_NOT = [
   "That the head is NEAR's own: compare its block hash with any NEAR node or explorer, or pin it with --trust-head.",
+  "That the file holds every record: whoever made it chose which receipts and log records to include, and only a record it holds can fail. The completeness check catches a left-out on-chain receipt when it can read the chain; nothing catches a left-out log record.",
   "That a service sealed everything it did, or ran the configuration it sealed. The log proves only that what was sealed has not changed since.",
   "That the log was not rewritten before a notary checkpoint covered it: a record sealed after the newest checkpoint, or checked with no notary read, reads not checked. Checkpoints copied inside a file are never taken as the notary's word.",
   "Anything about a mandate's limits, the instructions or the negotiation transcript: a recording carries commitments and hashes, never those.",

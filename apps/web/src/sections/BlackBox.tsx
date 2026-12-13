@@ -48,7 +48,7 @@ export function BlackBox() {
         wide
         centered
         title="A flight recorder for AI agents."
-        lead={<p>Black Box replays everything an agent did in an Accord agreement, in order, from sealed records, and checks every entry in your browser. One file holds the whole recording, and anyone can check it offline.</p>}
+        lead={<p>Black Box replays what an agent did in an Accord agreement, in order, from sealed records, and checks every entry in your browser. One file holds the recording, and anyone can check it offline.</p>}
       />
 
       <Appear as="div" className={styles.timeline} effect={rise("0s")}>
@@ -98,7 +98,7 @@ export function BlackBox() {
           <Link to="/verify" className={styles.footLink}>Verify an agreement<Arrow /></Link>
         </p>
         <p className={styles.limits}>
-          A pass proves each event is in a NEAR block approved by the producers its receipt names, and each agent record is unchanged since it was sealed. It does not prove a service sealed everything it did. Agent records are anchored by checkpoints on <span className="mono">notary.accord-v2.testnet</span>; one sealed after the newest checkpoint reads not checked until the next.
+          A pass proves each event is in a NEAR block approved by the producers its receipt names, and each agent record is unchanged since it was sealed. An edited or reordered record fails; a left-out on-chain receipt is caught only by comparing the file with the chain's events, and a left-out log record is not caught. It does not prove a service sealed everything it did. Agent records are anchored by checkpoints on <span className="mono">notary.accord-v2.testnet</span>; one sealed after the newest checkpoint reads not checked until the next.
         </p>
         <Link to="/blackbox#badge" className={styles.badge} aria-label="Show the Black Box badge on your site">
           <img src={BADGE_PATH} alt={BADGE_ALT} width={214} height={28} loading="lazy" />

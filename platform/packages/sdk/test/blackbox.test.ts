@@ -33,8 +33,10 @@ function chain(records: LogRecord[], by = key): LogEntry[] {
   return out;
 }
 
+// a6's on-chain events as a chain read lists them: the one transaction and event its receipt is about
+const A6_EVENTS = [{ tx: a6.record.chain.tx_hash, event: a6.record.event }];
 // the sealer's key is the one this check pins, as a verifier pins a service's published key
-const verifyRecording = (f: unknown, o: BlackboxOptions = {}) => verifyWith(f, { trustedKeys: [key.publicKey], ...o });
+const verifyRecording = (f: unknown, o: BlackboxOptions = {}) => verifyWith(f, { trustedKeys: [key.publicKey], events: A6_EVENTS, ...o });
 // checkpoints as if read from the notary contract at verify time
 const notaryRead = (...cps: { seq: number; head: string }[]): BlackboxOptions => ({
   notary: { contract: "notary.accord-v2.testnet", account: "accord-keeper.testnet", checkpoints: cps.map((c) => ({ log: "accord-ops", ...c, block: 7 })) },
@@ -270,6 +272,25 @@ describe("verifyRecording", () => {
       const r = verifyRecording(x);
       expect(r.ok).toBe(false);
     }
+  });
+
+  it("names an on-chain event with no receipt in the file as missing and fails the recording; offline it never reads pass", () => {
+    const left = { ...recording({ checkpoints: [{ seq: 5, head: log[5]!.entry_hash }] }), receipts: [] };
+    const cut = verifyRecording(left, { ...notaryRead({ seq: 5, head: log[5]!.entry_hash }) });
+    expect(cut.counts.fail).toBe(0);
+    expect(cut.ok).toBe(false);
+    expect(cut.status).toBe("fail");
+    expect(cut.completeness).toMatchObject({ status: "fail", missing: A6_EVENTS });
+    expect(recordingSummary(cut)).toMatch(/· 1 missing$/);
+    expect(formatRecording(cut).some((l) => l.startsWith("  complete  fail · 1 of the agreement's on-chain events has no receipt in the file: terms_proposed (tx "))).toBe(true);
+    const whole = verifyRecording(recording(), notaryRead({ seq: 5, head: log[5]!.entry_hash }));
+    expect(whole.completeness.status).toBe("pass");
+    expect(whole.status).toBe("pass");
+    const offline = verifyWith(recording(), { trustedKeys: [key.publicKey], ...notaryRead({ seq: 5, head: log[5]!.entry_hash }), eventsUnread: "no network" });
+    expect(offline.counts.not_checked).toBe(0);
+    expect(offline.status).toBe("not checked");
+    expect(offline.completeness.detail).toMatch(/^needs a chain read: no network/);
+    expect(offline.unchecked.some((u) => u.startsWith("log completeness: not checked"))).toBe(true);
   });
 
   it("formats like the CLI and is read by receiptsIn as a receipt bundle", () => {

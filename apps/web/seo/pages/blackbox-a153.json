@@ -1,6 +1,6 @@
 {
   "title": "Accord Black Box: a153.accord-v2.testnet",
-  "description": "Everything Accord recorded about a153.accord-v2.testnet, replayed in order and checked in this browser: each on-chain event as a receipt, each agent record from the sealed log, pass, fail or not checked.",
+  "description": "The records Accord holds about a153.accord-v2.testnet, replayed in order and checked in this browser: each on-chain event as a receipt, each agent record from the sealed log, pass, fail or not checked, and the on-chain events compared with the file so a left-out receipt is caught.",
   "ld": [
     "{\"@context\":\"https://schema.org\",\"@type\":\"Organization\",\"name\":\"Accord\",\"url\":\"/\",\"description\":\"The private deal room and control plane for agent-to-agent commerce.\"}",
     "{\"@context\":\"https://schema.org\",\"@type\":\"SoftwareApplication\",\"name\":\"Accord\",\"applicationCategory\":\"BusinessApplication\",\"operatingSystem\":\"Web\",\"description\":\"Accord turns private negotiations between agents into enforceable payment rules. Both companies approve the terms, and a NEAR contract enforces who pays, who receives, how much and on what evidence.\"}"

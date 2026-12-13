@@ -1,8 +1,9 @@
 import {
-  BLACKBOX_SCHEMA, checkChainReceipt, checkLogSegment, isRecording, readNotaryFor, summarise, verifyRecording, withCheckpoints,
-  type BlackboxEntry, type BlackboxReport, type LogSegment, type Recording,
+  BLACKBOX_SCHEMA, LOG_COMPLETENESS_NOTE, checkChainReceipt, checkLogSegment, completeness, isRecording, readNotaryFor, summarise, verifyRecording, withCheckpoints, withCompleteness,
+  type BlackboxEntry, type BlackboxOptions, type BlackboxReport, type ChainEvent, type Completeness, type LogSegment, type Recording,
 } from "@accord/sdk/blackbox"
 import { view } from "./nearVerify"
+import { LINKS } from "../content/links"
 import type { AccordReceipt } from "@accord/sdk/receipt"
 
 export type { BlackboxEntry, BlackboxReport, Recording }
@@ -20,7 +21,11 @@ export const MAX_RECORDING_BYTES = 40 * 1024 * 1024
 
 export type FileResult = { ok: true; recording: Recording; report: BlackboxReport } | { ok: false; error: string; agreement?: string }
 
-export async function checkRecordingText(text: string, notary: ReadNotary = readNotary, signal: AbortSignal = new AbortController().signal): Promise<FileResult> {
+/** What a check reads from outside the file: the notary's checkpoints and the agreement's on-chain events. */
+export interface Readers { notary: ReadNotary; events: ReadEvents }
+const LIVE: Readers = { notary: (...a) => readNotary(...a), events: (...a) => readEvents(...a) }
+
+export async function checkRecordingText(text: string, readers: Readers = LIVE, signal: AbortSignal = new AbortController().signal): Promise<FileResult> {
   let parsed: unknown
   try {
     parsed = JSON.parse(text)
@@ -28,18 +33,19 @@ export async function checkRecordingText(text: string, notary: ReadNotary = read
     return { ok: false, error: "The file is not JSON." }
   }
   if (!isRecording(parsed)) return { ok: false, error: `The file is not a Black Box recording (${BLACKBOX_SCHEMA}). A single receipt is checked on /verify.` }
+  const opts: BlackboxOptions = await eventsRead(String(parsed.subject?.agreement ?? ""), readers.events, signal)
   const log = (parsed as { log?: { log?: unknown } | null }).log
-  if (typeof log?.log !== "string") return { ok: true, recording: parsed, report: verifyRecording(parsed) }
-  const read = await notaryRead(parsed.subject?.network as Recording["subject"]["network"], parsed.log!, notary, signal)
-  const report = verifyRecording(parsed, read)
+  if (typeof log?.log !== "string") return { ok: true, recording: parsed, report: verifyRecording(parsed, opts) }
+  const read = await notaryRead(parsed.subject?.network as Recording["subject"]["network"], parsed.log!, readers.notary, signal)
+  const report = verifyRecording(parsed, { ...opts, ...read })
   if ("unread" in read) report.unchecked.push(`the log's anchor is not checked: ${read.unread}`)
   return { ok: true, recording: parsed, report }
 }
 
 /** A file dropped on `agreement`'s page: refused, naming its own agreement, when it records another one. */
-export async function checkRecordingFile(file: Blob, agreement: string, notary: ReadNotary = readNotary): Promise<FileResult> {
+export async function checkRecordingFile(file: Blob, agreement: string, readers: Readers = LIVE): Promise<FileResult> {
   if (file.size > MAX_RECORDING_BYTES) return { ok: false, error: "The file is larger than 40 MB, which no recording is." }
-  const res = await checkRecordingText(await file.text(), notary)
+  const res = await checkRecordingText(await file.text(), readers)
   const own = res.ok ? String(res.recording.subject?.agreement ?? "") : ""
   if (res.ok && own !== agreement) return { ok: false, error: `It records ${own || "no agreement"}, not ${agreement}: open it on its own page.`, agreement: own || undefined }
   return res
@@ -112,6 +118,35 @@ export const readNotary: ReadNotary = async (contract, account, log, signal) => 
   }
 }
 
+/** Every Accord event `agreement` emitted on chain (transaction and event), from the app's timeline of the agreement
+ *  account's own transactions; throws when the whole list cannot be read. */
+export type ReadEvents = (agreement: string, signal: AbortSignal) => Promise<ChainEvent[]>
+export const readEvents: ReadEvents = async (agreement, signal) => {
+  const r = await defaultGet(`${LINKS.app}/api/agreements/${encodeURIComponent(agreement)}/activity`, signal)
+  return eventsOf(r.status, r.body)
+}
+
+function eventsOf(status: number, body: unknown): ChainEvent[] {
+  const b = body as { entries?: unknown; complete?: unknown } | null
+  if (status !== 200) throw new Error(`the app answered ${status || "nothing"}${errorOf(body) ? `: ${errorOf(body)}` : ""}`)
+  if (!Array.isArray(b?.entries)) throw new Error("the app did not list the agreement's events")
+  if (b.complete !== true) throw new Error("the app could not read every transaction of the agreement")
+  const list = b.entries as { tx?: unknown; event?: unknown }[]
+  if (!list.every((e) => typeof e?.tx === "string" && typeof e?.event === "string")) throw new Error("the app's event list does not name each event's transaction and event")
+  return list.map((e) => ({ tx: e.tx as string, event: e.event as string }))
+}
+
+async function eventsRead(agreement: string, read: ReadEvents, signal: AbortSignal): Promise<Pick<BlackboxOptions, "events" | "eventsUnread">> {
+  try {
+    const events = await read(agreement, signal)
+    signal.throwIfAborted()
+    return { events }
+  } catch (e) {
+    if ((e as Error).name === "AbortError") throw e
+    return { eventsUnread: `${agreement}'s events could not be read (${(e as Error).message})` }
+  }
+}
+
 /** The checkpoints of the slice's log on the notary it names, read now from NEAR; the reason when they cannot be. */
 async function notaryRead(network: Recording["subject"]["network"], seg: LogSegment, read: ReadNotary, signal: AbortSignal): ReturnType<typeof readNotaryFor> {
   const r = await readNotaryFor(seg, network, (contract, account, log) => read(contract, account, log, signal))
@@ -125,14 +160,15 @@ export async function recordLive(agreement: string, app: string, onProgress: (p:
   let logEntries: BlackboxEntry[] = []
   let logSummary: BlackboxReport["log"] = null
   let logProblems: string[] = []
+  let complete: Completeness = completeness([], null, "the recording is not finished")
   const report = (): BlackboxReport => {
     const entries = [...checked.values(), ...logEntries].sort((a, b) => (a.at && b.at && a.at !== b.at ? (a.at < b.at ? -1 : 1) : a.source === b.source ? (a.position ?? 0) - (b.position ?? 0) : a.source === "chain" ? -1 : 1))
     const { counts, status, unsigned } = summarise(entries)
-    return {
+    return withCompleteness({
       ok: logProblems.length === 0 && counts.fail === 0 && entries.length > 0, status: logProblems.length ? "fail" : status,
       agreement, network: recording.subject.network, entries, counts, unsigned, log: logSummary, problems: logProblems,
-      unchecked: ["recorded_at and gaps are the recorder's own notes: no check covers them"], gaps: recording.gaps,
-    }
+      unchecked: ["recorded_at and gaps are the recorder's own notes: no check covers them", ...(recording.log ? [LOG_COMPLETENESS_NOTE] : [])], gaps: recording.gaps,
+    }, complete)
   }
   let done = 0
   let total = 0
@@ -150,6 +186,9 @@ export async function recordLive(agreement: string, app: string, onProgress: (p:
     throw new Error(activity.status === 400 ? `${agreement} is not an agreement of this app's factories.` : `The app could not list ${agreement}'s transactions${why ? `: ${why}` : ""}.`)
   }
   const a = activity.body as { entries?: { tx?: string; at?: number }[] | null; complete?: boolean } | null
+  let events: ChainEvent[] | null = null
+  let eventsUnread = ""
+  try { events = eventsOf(activity.status, activity.body) } catch (e) { eventsUnread = `${agreement}'s events could not be read (${(e as Error).message})` }
   // one request per transaction: the receipt route answers every Accord event of the agreement in it (a payment and
   // its settlement share one), oldest first
   const txs = [...new Map((a?.entries ?? []).filter((e) => typeof e.tx === "string").map((e) => [e.tx!, e.at ?? 0])).entries()].sort((x, y) => x[1] - y[1]).map(([tx]) => tx)
@@ -202,5 +241,10 @@ export async function recordLive(agreement: string, app: string, onProgress: (p:
   await Promise.all([worker(), worker()])
   // receipts in chain order, so the exported file reads like the CLI's
   recording.receipts.sort((x, y) => (x.record?.chain?.block_height ?? 0) - (y.record?.chain?.block_height ?? 0))
+  complete = completeness([...checked.values()], events, eventsUnread)
+  const gapped = new Set(recording.gaps.map((g) => g.what))
+  if (complete.status === "fail" && complete.missing.every((m) => gapped.has(`transaction ${m.tx}`))) {
+    complete = { ...complete, status: "not checked", detail: `${complete.missing.length} of the agreement's on-chain events could not be read into this recording (see its gaps), so it does not hold every record` }
+  }
   return emit(true)
 }

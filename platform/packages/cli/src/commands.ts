@@ -655,6 +655,25 @@ const notaryRead = (ctx: Ctx, network: Recording["subject"]["network"], seg: Log
     return ctx.deps.readCheckpoints(contract, account, log);
   }, flagStrings(ctx.args, "trust-notary").flatMap((v) => v.split(",")).map(parseNotaryPair));
 
+/** The agreement's on-chain Accord events (transaction and event) from the app's timeline, for the completeness check. */
+async function chainEvents(ctx: Ctx, id: string): Promise<Pick<BlackboxOptions, "events" | "eventsUnread">> {
+  const app = (flagString(ctx.args, "app") ?? ctx.env.ACCORD_APP_URL ?? DEFAULT_APP).replace(/\/+$/, "");
+  const url = `${app}/api/agreements/${encodeURIComponent(id)}/activity`;
+  try {
+    if (!ctx.deps.fetchJson) return { eventsUnread: "reading the app is not available here" };
+    const { status, body } = await ctx.deps.fetchJson(url);
+    const b = body as { entries?: unknown; complete?: unknown; error?: string } | null;
+    if (status !== 200) return { eventsUnread: `${url} answered ${status}${b?.error ? `: ${b.error}` : ""}` };
+    if (!Array.isArray(b?.entries)) return { eventsUnread: `${url} did not list the agreement's events` };
+    if (b.complete !== true) return { eventsUnread: `${url} could not read every transaction of the agreement` };
+    const list = b.entries as { tx?: unknown; event?: unknown }[];
+    if (!list.every((e) => typeof e?.tx === "string" && typeof e?.event === "string")) return { eventsUnread: `${url} did not name each event's transaction and event` };
+    return { events: list.map((e) => ({ tx: e.tx as string, event: e.event as string })) };
+  } catch (e) {
+    return { eventsUnread: `${url} could not be read: ${(e as Error).message}` };
+  }
+}
+
 /**
  * `blackbox build`: a Black Box recording (`accord.blackbox.v1`, INTERFACES.md 16a): every on-chain event of the
  * agreement as an `accord.receipt.v1` (archival RPC, no key) and the receipt log's slice about it from the app
@@ -685,6 +704,7 @@ const blackbox: Handler = async (ctx) => {
         notaryNote = `the log's anchor is not checked: ${read.unread}`;
       } else opts.notary = read.notary;
     }
+    if (rec && typeof rec.subject?.agreement === "string") Object.assign(opts, await chainEvents(ctx, rec.subject.agreement));
     const r = verifyRecording(parsed, opts);
     if (notaryNote) r.unchecked.push(notaryNote);
     ctx.out.block(formatRecording(r), { file, ...r });

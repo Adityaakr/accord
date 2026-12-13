@@ -111,7 +111,41 @@ export interface BlackboxOptions extends VerifyReceiptOptions {
   unread?: string;
   /** Keys a log entry's signature must come from; absent: `LOG_SIGNERS` for the recording's network. */
   trustedKeys?: readonly string[];
+  /** Every Accord event the agreement emitted, as the verifier read them from the chain (transaction and event name).
+   *  Without them `completeness` is `not checked`: a receipt left out of the file is then not caught. */
+  events?: readonly ChainEvent[];
+  /** Why there is no `events` read: `completeness` says so. */
+  eventsUnread?: string;
 }
+
+export interface ChainEvent { tx: string; event: string }
+export interface Completeness { status: BlackboxStatus; detail: string; missing: ChainEvent[] }
+
+/** Whether the file holds a receipt for every event the agreement emitted on chain (by transaction and event). */
+export function completeness(entries: readonly BlackboxEntry[], events?: readonly ChainEvent[] | null, unread?: string): Completeness {
+  if (!events) return { status: "not checked", detail: `needs a chain read: ${unread ?? "the agreement's events were not read"}, so a receipt left out of the file is not caught`, missing: [] };
+  const held = new Set(entries.filter((e) => e.source === "chain").map((e) => `${e.tx} ${e.what}`));
+  const seen = new Set<string>();
+  const missing = events.filter((e) => {
+    const k = `${e.tx} ${e.event}`;
+    if (held.has(k) || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  }).map((e) => ({ tx: e.tx, event: e.event }));
+  return missing.length
+    ? { status: "fail", detail: `${missing.length} of the agreement's on-chain events ${missing.length === 1 ? "has" : "have"} no receipt in the file: ${missing.slice(0, 5).map((m) => `${m.event} (tx ${short(m.tx)})`).join(", ")}${missing.length > 5 ? ", …" : ""}`, missing }
+    : { status: "pass", detail: `every one of the agreement's ${new Set(events.map((e) => `${e.tx} ${e.event}`)).size} on-chain events has its receipt in the file`, missing };
+}
+
+/** A report's status and `ok` with completeness folded in: a left-out event fails the recording, and an unchecked
+ *  completeness keeps it from reading `pass`. */
+export function withCompleteness<T extends Pick<BlackboxReport, "ok" | "status">>(r: T, c: Completeness): T & { completeness: Completeness } {
+  const status: BlackboxStatus = c.status === "fail" ? "fail" : r.status === "pass" && c.status !== "pass" ? "not checked" : r.status;
+  return { ...r, ok: r.ok && c.status !== "fail", status, completeness: c };
+}
+
+/** Said whenever a recording holds a log slice: its links do not name the agreement each entry is about. */
+export const LOG_COMPLETENESS_NOTE = "log completeness: not checked: the log's links do not say which agreement each entry is about, so a log record left out of the file is not caught";
 
 /** The slice with its checkpoints replaced by those read from the notary on chain (for its own log only). */
 export const withCheckpoints = (seg: LogSegment, notary: { contract: string; account: string }, onChain: readonly LogCheckpoint[]): LogSegment =>
@@ -170,6 +204,8 @@ export interface BlackboxReport {
   counts: { pass: number; fail: number; not_checked: number };
   /** Log records with no signature: each may pass, but the recording is then only partly checked. */
   unsigned: number;
+  /** Whether every on-chain event of the agreement has its receipt in the file. */
+  completeness: Completeness;
   log: {
     name: string; from: number; head_seq: number; head: string; entries: number;
     /** The newest notary checkpoint the slice reaches, if any. */
@@ -426,6 +462,7 @@ export function verifyRecording(file: unknown, opts: BlackboxOptions = {}): Blac
   const unchecked = ["recorded_at and gaps are the recorder's own notes: no check covers them"];
   const bad = (why: string): BlackboxReport => ({
     ok: false, status: "fail", agreement: "", network: null, entries: [], counts: { pass: 0, fail: 0, not_checked: 0 }, unsigned: 0,
+    completeness: completeness([], null, "the file is not a recording"),
     log: null, problems: [why], unchecked, gaps: [],
   });
   if (!isRecording(file)) return bad(`not a recording: the schema is not ${BLACKBOX_SCHEMA}`);
@@ -461,16 +498,17 @@ function checkRecording(f: Recording, opts: BlackboxOptions, unchecked: string[]
   const { counts, status, unsigned } = summarise(entries);
   const gaps = Array.isArray(f.gaps) ? f.gaps.filter(isObj).map((g) => ({ what: String(g.what ?? ""), reason: String(g.reason ?? "") })) : [];
   const fileStatus: BlackboxStatus = problems.length ? "fail" : status;
-  return {
+  if (log) unchecked.push(LOG_COMPLETENESS_NOTE);
+  return withCompleteness({
     ok: problems.length === 0 && counts.fail === 0 && entries.length > 0,
     status: entries.length ? fileStatus : problems.length ? "fail" : "not checked",
     agreement: f.subject.agreement, network: f.subject.network, entries, counts, unsigned, log, problems, unchecked, gaps,
-  };
+  }, completeness(entries, opts.events, opts.eventsUnread));
 }
 
 /** The CLI's last line: `blackbox: ok · 12 entries · 8 pass · 0 fail · 4 not checked` (and `· 2 unsigned`, partly checked). */
 export function recordingSummary(r: BlackboxReport): string {
-  return `blackbox: ${r.ok ? "ok" : "not ok"} · ${r.entries.length} entries · ${r.counts.pass} pass · ${r.counts.fail} fail · ${r.counts.not_checked} not checked${r.unsigned ? ` · ${r.unsigned} unsigned (partly checked)` : ""}`;
+  return `blackbox: ${r.ok ? "ok" : "not ok"} · ${r.entries.length} entries · ${r.counts.pass} pass · ${r.counts.fail} fail · ${r.counts.not_checked} not checked${r.unsigned ? ` · ${r.unsigned} unsigned (partly checked)` : ""}${r.completeness.missing.length ? ` · ${r.completeness.missing.length} missing` : ""}`;
 }
 
 /** One line per entry and one per check that is not a pass, the way the CLI prints a recording. */
@@ -485,6 +523,7 @@ export function formatRecording(r: BlackboxReport): string[] {
   if (r.log) {
     out.push(`  log       ${r.log.name} · entries ${r.log.from}..${r.log.head_seq} · head ${r.log.head.slice(0, 16)}… · ${r.log.anchored ? `anchored at ${r.log.anchored.seq}` : "no notary checkpoint reached"}`);
   }
+  out.push(`  complete  ${r.completeness.status} · ${r.completeness.detail}`);
   for (const g of r.gaps) out.push(`  gap       ${g.what}: ${g.reason}`);
   for (const p of r.problems) out.push(`  problem   ${p}`);
   for (const u of r.unchecked) out.push(`  note      ${u}`);

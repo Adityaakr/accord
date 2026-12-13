@@ -36,14 +36,18 @@ beforeAll(async () => {
 
 interface Captured { code: number; stdout: string; stderr: string; files: Record<string, string>; urls: string[] }
 
-async function cli(argv: string[], o: { files?: Record<string, string>; builder?: ReceiptSource; log?: { status: number; body: unknown }; notary?: Deps["readCheckpoints"]; reads?: string[] } = {}): Promise<Captured> {
+async function cli(argv: string[], o: { files?: Record<string, string>; builder?: ReceiptSource; log?: { status: number; body: unknown }; activity?: { status: number; body: unknown }; notary?: Deps["readCheckpoints"]; reads?: string[] } = {}): Promise<Captured> {
   const files: Record<string, string> = { ...o.files };
   const out: string[] = [], err: string[] = [], urls: string[] = [];
   const factory: DepsFactory = () => ({
     readText: async (p: string) => { if (!(p in files)) throw new Error(`ENOENT: ${p}`); return files[p]!; },
     writeNewFile: async (p: string, c: string) => { if (p in files) throw new Error(`${p} already exists; not overwritten`); files[p] = c; },
     receiptBuilder: () => o.builder ?? { forTransaction: async () => [], forAgreement: async () => receipts },
-    fetchJson: async (url: string) => { urls.push(url); return o.log ?? { status: 200, body: { agreement: AG, segment, gap: null } }; },
+    fetchJson: async (url: string) => {
+      urls.push(url);
+      if (url.endsWith("/activity")) return o.activity ?? { status: 503, body: { error: "no network in tests" } };
+      return o.log ?? { status: 200, body: { agreement: AG, segment, gap: null } };
+    },
     now: () => "2026-12-14T00:00:00.000Z",
     ...(o.notary ? { readCheckpoints: o.notary } : {}),
   }) as unknown as Deps;
@@ -117,6 +121,26 @@ describe("accord blackbox", () => {
     const pinned = await cli(["blackbox", "verify", "rec.json", ...TRUST, "--trust-notary", "notary.self.testnet:keeper.self.testnet"], { files: b.files, notary });
     expect(pinned.stdout.split("\n").at(-1)).toBe(`blackbox: ok · ${receipts.length + 2} entries · ${receipts.length + 2} pass · 0 fail · 0 not checked`);
     expect(reads).toEqual(["notary.self.testnet keeper.self.testnet"]);
+  });
+
+  it("reads the agreement's events and names a receipt left out of the file as missing; offline completeness is not checked", async () => {
+    const b = await cli(["blackbox", "build", "--agreement", AG, "--out", "rec.json"]);
+    const events = receipts.map((r) => ({ tx: r.record.chain.tx_hash, event: r.record.event }));
+    const activity = { status: 200, body: { complete: true, entries: events.map((e, i) => ({ ...e, at: i })) } };
+    const whole = await cli(["blackbox", "verify", "rec.json", ...TRUST, "--app", "https://app.example/app"], { files: b.files, activity });
+    expect(whole.code).toBe(0);
+    expect(whole.urls).toEqual([`https://app.example/app/api/agreements/${AG}/activity`]);
+    expect(whole.stdout).toContain(`complete  pass · every one of the agreement's ${new Set(events.map((e) => `${e.tx} ${e.event}`)).size} on-chain events has its receipt in the file`);
+    const rec = JSON.parse(b.files["rec.json"]!) as { receipts: AccordReceipt[] };
+    const dropped = rec.receipts.at(-1)!;
+    const cut = JSON.stringify({ ...rec, receipts: rec.receipts.slice(0, -1) });
+    const v = await cli(["blackbox", "verify", "cut.json", ...TRUST], { files: { "cut.json": cut }, activity });
+    expect(v.code).toBe(1);
+    expect(v.stdout.split("\n").at(-1)).toMatch(/^blackbox: not ok · .* · 0 fail · .* · 1 missing$/);
+    expect(v.stdout).toContain(`complete  fail · 1 of the agreement's on-chain events has no receipt in the file: ${dropped.record.event} (tx ${dropped.record.chain.tx_hash.slice(0, 8)}…)`);
+    const offline = await cli(["blackbox", "verify", "cut.json", ...TRUST], { files: { "cut.json": cut } });
+    expect(offline.code).toBe(0);
+    expect(offline.stdout).toContain("complete  not checked · needs a chain read:");
   });
 
   it("a log entry signed by a key it was not told to trust fails signature", async () => {

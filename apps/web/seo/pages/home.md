@@ -706,7 +706,7 @@ Black Box
 
 ## A flight recorder for AI agents.
 
-Black Box replays everything an agent did in an Accord agreement, in order, from sealed records, and checks every entry in your browser. One file holds the whole recording, and anyone can check it offline.
+Black Box replays what an agent did in an Accord agreement, in order, from sealed records, and checks every entry in your browser. One file holds the recording, and anyone can check it offline.
 
 Recording [a153.accord-v2.testnet](https://testnet.nearblocks.io/address/a153.accord-v2.testnet)
 
@@ -730,7 +730,7 @@ runs in this browser, nothing is sent
 
 [Replay the recording](/blackbox/a153.accord-v2.testnet) [Open Black Box](/blackbox) [Verify an agreement](/verify)
 
-A pass proves each event is in a NEAR block approved by the producers its receipt names, and each agent record is unchanged since it was sealed. It does not prove a service sealed everything it did. Agent records are anchored by checkpoints on notary.accord-v2.testnet; one sealed after the newest checkpoint reads not checked until the next.
+A pass proves each event is in a NEAR block approved by the producers its receipt names, and each agent record is unchanged since it was sealed. An edited or reordered record fails; a left-out on-chain receipt is caught only by comparing the file with the chain's events, and a left-out log record is not caught. It does not prove a service sealed everything it did. Agent records are anchored by checkpoints on notary.accord-v2.testnet; one sealed after the newest checkpoint reads not checked until the next.
 
 > Illustrative: the demonstration agent's inbox. A message with new bank details and an urgent invoice are both refused by the contract with their reasons; the scheduled payment to the authorised recipient goes through.
 

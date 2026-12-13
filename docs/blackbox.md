@@ -1,6 +1,6 @@
 # Black Box: a flight recorder for AI agents
 
-Black Box replays everything an agent did in an Accord agreement, in order, from Accord's own sealed records, and checks every entry. One file holds the whole recording (`accord.blackbox.v1`), and anyone can check it offline. It is Accord's own work, built on [`receipts.md`](receipts.md) and [`receipt-log.md`](receipt-log.md), with no other product's code or SDK.
+Black Box replays what an agent did in an Accord agreement, in order, from Accord's own sealed records, and checks every entry the file holds. One file holds the recording (`accord.blackbox.v1`), and anyone can check it offline. It is Accord's own work, built on [`receipts.md`](receipts.md) and [`receipt-log.md`](receipt-log.md), with no other product's code or SDK.
 
 - **See one:** [/blackbox/a153.accord-v2.testnet](https://accordweb-production.up.railway.app/blackbox/a153.accord-v2.testnet), a "Try a deal" room run on 13 Dec 2026 from opening to settlement: 33 on-chain events, one redirected payment refused with `ERR_PAYEE_MISMATCH`, the agent's key revoked. Every entry reads `pass`.
 - **Open any agreement:** [/blackbox](https://accordweb-production.up.railway.app/blackbox) lists the app's recent agreements; opening one records it live in your browser.
@@ -20,6 +20,7 @@ Every entry reads `pass`, `fail` or `not checked`, never upgraded:
 - An on-chain entry passes when its receipt is `ok` (`binding`, `inclusion` and `witnesses` pass; `signature`, `attestation` and `enclave` do not fail) and it is about the recording's agreement and network. A receipt domain that has nothing to check (`absent`) reads `not checked` with its reason.
 - A log entry passes when its record hashes to its binding hash and to the link at its position, its signature (if any) verifies and comes from a key the checker trusts, walking the links reproduces its entry hash, and a checkpoint the checker read from the notary on NEAR at or after it is reached. The checkpoints inside the file are never taken: without a notary read (offline, or NEAR unreachable) `anchor` reads `not checked: needs a notary read`, and with no checkpoint covering the entry it reads `not checked` too, since until one is written whoever keeps the log could rewrite it. A signature passes only from a pinned key (`--trust-key`, or the keys Accord publishes; the hosted services publish none yet, and sign nothing), never from the key the entry names: a signature by any other key fails. An unsigned entry's `signature` reads `not checked` and does not hold the entry back. The notary read is the pair the slice names (`notary`: contract and keeper account, from the app's `ACCORD_NOTARY` and `KEEPER_ACCOUNT`), and only when the checker pins that pair: `notary.accord-v2.testnet` with `accord-keeper.testnet`, or a pair given with `blackbox verify --trust-notary <contract>:<account>` (the browser pins only the hosted pair). Any other pair reads `not checked: checkpointed by <account> on <contract>, not a pinned Accord notary`, and a slice that names none, such as a self-hosted app's log, reads `not checked: this log is not the one notary.accord-v2.testnet checkpoints`; never `pass`, never `fail`. A recording with any unsigned log record never reads `pass` overall: it is partly checked, and the CLI's last line ends `· <n> unsigned (partly checked)`. A slice that ends before the notary's next checkpoint reads `not checked` and says the file does not carry the links to it.
 - An entry about another agreement fails `subject`.
+- **Completeness.** A check can only fail a record the file holds, so the checker also reads the agreement's on-chain Accord events (the app's `GET /app/api/agreements/<agreement>/activity`, read from the agreement account's own transactions) and names each one with no receipt in the file as missing: `complete  fail · 1 of the agreement's on-chain events has no receipt in the file: act_refused (tx …)`, the recording reads `fail`, the CLI's last line ends `· <n> missing` and the command exits `1`. With every event held it reads `complete  pass`. Offline, or when the app cannot list every transaction, it reads `complete  not checked · needs a chain read: …` and the recording never reads `pass` overall. Log records are not covered: the log's links do not say which agreement each entry is about, so the report notes `log completeness: not checked` and a log record left out of the file is not caught.
 
 ## Build and check one
 
@@ -28,7 +29,8 @@ From `platform/` (Node 22, `corepack enable && pnpm install`):
 ```bash
 # build: the chain (archival RPC, no key) and the app's log slice
 pnpm --filter @accord/cli dev -- blackbox build --agreement a153.accord-v2.testnet --out a153.json
-# check: no network but one view call to the notary (for the log's anchor; without it the anchor reads not checked)
+# check: one view call to the notary (for the log's anchor) and one read of the agreement's event list from the app
+# (for completeness); without them each reads not checked
 pnpm --filter @accord/cli dev -- blackbox verify a153.json [--trust-key ed25519:…]
 ```
 
@@ -44,10 +46,11 @@ From code: `import { verifyRecording } from "@accord/sdk/blackbox"` (browser-saf
 
 ## What a pass proves, and what it does not
 
-It proves that each on-chain entry is in a NEAR block approved by the block producers its receipt names and says what the chain says, that each agent record is the one its log entry sealed and chains to a head the notary held on NEAR when it was checked, and that every check ran in the checker's browser or CLI, from the file and the notary's checkpoints.
+It proves that each on-chain entry the file holds is in a NEAR block approved by the block producers its receipt names and says what the chain says, that each agent record the file holds is the one its log entry sealed and chains to a head the notary held on NEAR when it was checked (so an edited or reordered record fails), and that every check ran in the checker's browser or CLI, from the file, the notary's checkpoints and the agreement's event list. A record left out of the file is caught only by the completeness check, and only for on-chain receipts.
 
 It does not prove:
 
+- that the file holds every record: whoever made it chose which receipts and log records to include, and only a record it holds can fail. The completeness check catches a left-out on-chain receipt when it can read the agreement's events; offline it reads `not checked`, and nothing catches a left-out log record;
 - that a receipt's head is NEAR's own: compare the head's hash with any NEAR node or explorer, or pin it (`--trust-head`, `--trust-producers`);
 - that a service sealed everything it did, or ran the configuration it sealed (the receipt log's limit);
 - that the log was not rewritten before a notary checkpoint covered it. The hosted log is checkpointed by `accord-keeper.testnet` on `notary.accord-v2.testnet` (the first checkpoint, entry `2`, is transaction `8xs1ga7ozMqdUEvjdTVF2x8jeUeoxA64UAzfZdkBhhYx` on 13 Dec 2026), at most every `RECEIPT_CHECKPOINT_SECS`: a record sealed after the newest checkpoint reads `not checked` until the next one, and so does every record checked with no notary read. A forger can rewrite a file's records, links and checkpoints so they agree with each other; only the checkpoints read from the notary catch that;

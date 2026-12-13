@@ -20,7 +20,7 @@ import styles from "./Blackbox.module.css"
 type Recent = { state: "loading" } | { state: "live"; rows: { account: string; title: string; state: string | null; release: number | null; refusals: number }[] } | { state: "off" }
 
 export function Blackbox() {
-  usePageMeta("Accord Black Box: a flight recorder for AI agents", "Replay everything an AI agent did in an Accord agreement, in order, from sealed records: each on-chain event as a receipt and each agent record from a hash-chained log, checked in your browser. Export the recording and check it offline.")
+  usePageMeta("Accord Black Box: a flight recorder for AI agents", "Replay what an AI agent did in an Accord agreement, in order, from sealed records: each on-chain event as a receipt and each agent record from a hash-chained log, checked in your browser, with the on-chain events compared with the file. Export the recording and check it offline.")
   const navigate = useNavigate()
   const [value, setValue] = useState("")
   const [recent, setRecent] = useState<Recent>({ state: "loading" })
@@ -49,7 +49,7 @@ export function Blackbox() {
         centered
         pill="Black Box"
         title="A flight recorder for AI agents."
-        lead="Replay everything an agent did in an Accord agreement, in order, from sealed records. Every entry is checked in your browser, and the whole recording is one file anyone can check offline."
+        lead="Replay what an agent did in an Accord agreement, in order, from sealed records. Every entry is checked in your browser and an edited or reordered record fails; a left-out on-chain receipt is caught by comparing the file with the chain's events. The whole recording is one file anyone can check offline."
       />
 
       <section id="open" className={`section ${vs.main}`}>

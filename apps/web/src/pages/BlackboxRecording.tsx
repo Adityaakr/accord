@@ -35,7 +35,7 @@ export function BlackboxRecording() {
   const params = useParams()
   const agreement = (params.agreement ?? "").trim().toLowerCase()
   const valid = isAccountId(agreement)
-  usePageMeta(`Accord Black Box: ${agreement}`, `Everything Accord recorded about ${agreement}, replayed in order and checked in this browser: each on-chain event as a receipt, each agent record from the sealed log, pass, fail or not checked.`)
+  usePageMeta(`Accord Black Box: ${agreement}`, `The records Accord holds about ${agreement}, replayed in order and checked in this browser: each on-chain event as a receipt, each agent record from the sealed log, pass, fail or not checked, and the on-chain events compared with the file so a left-out receipt is caught.`)
   const [state, setState] = useState<State>({ phase: "loading", note: "reading" })
   const abort = useRef<AbortController | null>(null)
   const latest = useRef(0)
@@ -87,7 +87,7 @@ export function BlackboxRecording() {
 
   return (
     <div className={vs.page}>
-      <PageHero centered pill="Black Box" title="Replay the recording." lead="Everything Accord recorded about this agreement, in order. Each entry is checked in this browser: pass, fail or not checked, never upgraded." />
+      <PageHero centered pill="Black Box" title="Replay the recording." lead="The records in this recording, in order. Each entry is checked in this browser: pass, fail or not checked, never upgraded. An edited or reordered record fails; a left-out on-chain receipt is caught only by the completeness check, and a left-out log record is not caught." />
       <section className={`section ${vs.main}`}>
         <div className={tl.column}>
           <div className={tl.head}>
@@ -141,6 +141,12 @@ function Header({ state, agreement, onRecord, onFile }: { state: State; agreemen
         <span className={tl.headLabel}>Tamper check</span>
         <span className={`mono ${vs.verdict} ${verdictClass}`} aria-live="polite">
           {report.entries.length} entries · {countsLine(report.counts)}{report.unsigned ? ` · ${report.unsigned} unsigned, so partly checked` : ""}{state.phase === "recording" ? " · so far" : ""}
+        </span>
+      </div>
+      <div className={tl.head}>
+        <span className={tl.headLabel}>Completeness</span>
+        <span className={`mono ${vs.verdict} ${report.completeness.status === "pass" ? tl.ok : report.completeness.status === "fail" ? tl.bad : tl.weak}`} aria-live="polite">
+          {report.completeness.status} · {report.completeness.detail}
         </span>
       </div>
       <div className={styles.actions}>

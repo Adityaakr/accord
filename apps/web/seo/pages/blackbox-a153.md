@@ -2,7 +2,7 @@ Black Box
 
 # Replay the recording.
 
-Everything Accord recorded about this agreement, in order. Each entry is checked in this browser: pass, fail or not checked, never upgraded.
+The records in this recording, in order. Each entry is checked in this browser: pass, fail or not checked, never upgraded. An edited or reordered record fails; a left-out on-chain receipt is caught only by the completeness check, and a left-out log record is not caught.
 
 Agreement [a153.accord-v2.testnet](https://testnet.nearblocks.io/address/a153.accord-v2.testnet)
 
