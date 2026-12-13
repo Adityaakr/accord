@@ -283,14 +283,29 @@ pub struct Release { version: u32, mode: ReleaseMode /* Global | Embedded */, co
 | `request_pubkeys(projects)` | owner | Asks the keyless `releases.<factory>` account to request the three jobs' `pubkey` runs on chain; their outputs come back through `store_pubkey` as a pending release |
 | `store_pubkey(job, output)` | `releases.<factory>` only | Stores one job's signing key (and, for the Sealed Table, the mandate key) in the pending release |
 | `publish_release(version, mode, code_hash, code: Option<Base64VecU8>, task_ids)` | owner | Exactly 1 yoctoNEAR. Completes the pending release with the attestation task ids; `code` only for `Embedded`; for `Global` the hash must already be deployed |
-| `set_current_release(version)` | owner | New agreements only |
+| `set_current_release(version)` | owner | Exactly 1 yoctoNEAR. New agreements only; emits `current_release_set` |
 | `create_agreement(args: CreateArgs) -> Promise` | the buyer (predecessor is the buyer, or a DAO acting as buyer) | Payable, `≥ create_deposit`; enforces the live minimums on `params`; the buyer, the vendor and the vendor's settlement authority are three different accounts (`ERR_PARTIES`); only the typed `params` are forwarded to `new`; the factory keeps the storage stake for what the creation stores in it (the record, plus `512` bytes for the callback's registry and party lists) and the agreement receives the rest of the deposit; the id is taken before the batch, so a failed creation never reuses it; callback `on_agreement_created` registers or refunds what the agreement would have received |
 | `report_recipient(account, seq)` | a registered agreement account | Adds a report with evidence `{agreement, seq}` |
 | `record_payment(recipient, buyer, amount)` | a registered agreement account | For `recipient_stats` |
-| `block_recipient(account, evidence_url)` / `unblock_recipient(account)` | owner | Curated list; `block_recipient` takes exactly 1 yoctoNEAR |
+| `set_config(config)` | owner | Exactly 1 yoctoNEAR; the owner cannot change; emits `config_set` |
+| `block_recipient(account, evidence_url)` / `unblock_recipient(account)` | owner | Curated list; each takes exactly 1 yoctoNEAR |
 | Views | anyone | `config()`, `release(v)`, `current_release()`, `agreement(id)`, `agreements(from, limit)`, `agreements_for(account)`, `reports(account)`, `blocked(account)`, `recipient_stats(account, buyer?)` |
 
 `CreateArgs` = `{kind, title, vendor, vendor_authority, canaries, params}`; the buyer is the predecessor and the factory fills `id`, `factory`, `release`, the job releases, `model`, `token`, `outlayer` and `keeper`.
+
+**Factory events** (`EVENT_JSON`, standard `accord` 1.0.0):
+
+| Event | Data |
+| --- | --- |
+| `pubkey_stored` | `job, signing_pubkey` |
+| `release_published` | `version, mode, code_hash, model, mandate_pubkey`, and `sealed_table`, `payee`, `observer` each `{project, wasm_hash, signing_pubkey, pubkey_task_id}` (the stored release bar `published_at`) |
+| `current_release_set` | the same fields for the release new agreements now get, plus `previous` (the version it replaced, or `null`) |
+| `config_set` | `before, after` (the whole `Config` each) |
+| `agreement_registered` / `agreement_failed` | `id, account, buyer` / `id, buyer` |
+| `recipient_reported` | `account, agreement, seq` |
+| `recipient_blocked` / `recipient_unblocked` | `account, evidence_url` / `account` |
+
+Factory code before 13 Dec 2026 emitted `release_published` with `version, mode, code_hash` only, and no event for `set_current_release` or `set_config` (`DECISIONS.md` section 40).
 
 The releases contract (`contracts/releases`, deployed only at `releases.<factory>`, never holding a key): `new(factory, outlayer)`; `request_pubkey(job, project, version_key)`, callable only by the factory, which calls `outlayer.request_execution` with `input_data` fixed in the code to `{"mode": "pubkey"}` and explicit `resource_limits`, then `.then(on_pubkey(job))`; `on_pubkey(job)` (private) forwards the signed output to `factory.store_pubkey`. It has no other method, so S1 can admit it without admitting anything that could request a `negotiate` or `prove` run.
 
