@@ -11,14 +11,14 @@ Black Box replays everything an agent did in an Accord agreement, in order, from
 | Part | From | Checked as |
 | --- | --- | --- |
 | `receipts`: every event the agreement contract emitted, each an `accord.receipt.v1` | the chain, through an archival RPC (`ReceiptBuilder.forAgreement`, or the app's `GET /app/api/receipt/<agreement>/<tx>`) | the seven receipt domains (`binding`, `signature`, `inclusion`, `witnesses`, `attestation`, `enclave`, `anchor`), [`receipts.md`](receipts.md) |
-| `log`: the receipt log's records about the agreement (the demo agent's intents and outcomes, its inbox decisions), the services' configuration in force when the first of them was sealed and every change after, the chain's links from there to the log's head, and the notary checkpoints | the app's `GET /app/api/blackbox/<agreement>/log`; the checkpoints are read from the notary contract on NEAR (`notary.accord-v2.testnet`, account `accord-keeper.testnet`), never taken from the app | `binding`, `signature`, `chain`, `anchor`, [`receipt-log.md`](receipt-log.md) |
+| `log`: the receipt log's records about the agreement (the demo agent's intents and outcomes, its inbox decisions), the services' configuration in force when the first of them was sealed and every change after, the chain's links from there to the first notary checkpoint at or after the agreement's last record (the log's head when none reaches that far yet), and the notary checkpoints the recorder read | the app's `GET /app/api/blackbox/<agreement>/log`; the recorder reads the checkpoints from the notary contract on NEAR (`notary.accord-v2.testnet`, account `accord-keeper.testnet`), never from the app. They are a copy: whoever checks the file reads the notary again | `binding`, `signature`, `chain`, `anchor`, [`receipt-log.md`](receipt-log.md) |
 | `gaps`: what the recorder knew of and could not include, with the reason | the recorder | not checked: shown as gaps |
 | `subject`, `recorded_at` | the recorder | `subject` is checked against every entry; `recorded_at` is not checked |
 
 Every entry reads `pass`, `fail` or `not checked`, never upgraded:
 
 - An on-chain entry passes when its receipt is `ok` (`binding`, `inclusion` and `witnesses` pass; `signature`, `attestation` and `enclave` do not fail) and it is about the recording's agreement and network. A receipt domain that has nothing to check (`absent`) reads `not checked` with its reason.
-- A log entry passes when its record hashes to its binding hash and to the link at its position, its signature (if any) verifies, walking the links reproduces its entry hash, and a notary checkpoint at or after it is reached. With no checkpoint covering it, `anchor` and the entry read `not checked`: until a checkpoint is written, whoever keeps the log could rewrite it. An unsigned entry's `signature` reads `not checked` and does not hold the entry back.
+- A log entry passes when its record hashes to its binding hash and to the link at its position, its signature (if any) verifies and comes from a key the checker trusts, walking the links reproduces its entry hash, and a checkpoint the checker read from the notary on NEAR at or after it is reached. The checkpoints inside the file are never taken: without a notary read (offline, or NEAR unreachable) `anchor` reads `not checked: needs a notary read`, and with no checkpoint covering the entry it reads `not checked` too, since until one is written whoever keeps the log could rewrite it. A signature passes only from a pinned key (`--trust-key`, or the keys Accord publishes; the hosted services publish none yet, and sign nothing), never from the key the entry names: a signature by any other key fails. An unsigned entry's `signature` reads `not checked` and does not hold the entry back.
 - An entry about another agreement fails `subject`.
 
 ## Build and check one
@@ -26,10 +26,10 @@ Every entry reads `pass`, `fail` or `not checked`, never upgraded:
 From `platform/` (Node 22, `corepack enable && pnpm install`):
 
 ```bash
-# build: the chain (archival RPC, no key) and the app's log slice; --no-log leaves the log out
+# build: the chain (archival RPC, no key) and the app's log slice
 pnpm --filter @accord/cli dev -- blackbox build --agreement a153.accord-v2.testnet --out a153.json
-# check: no network
-pnpm --filter @accord/cli dev -- blackbox verify a153.json
+# check: no network but one view call to the notary (for the log's anchor; without it the anchor reads not checked)
+pnpm --filter @accord/cli dev -- blackbox verify a153.json [--trust-key ed25519:…]
 ```
 
 `blackbox verify` prints one line per entry (and each check that did not pass, under an entry that did not pass) and ends:
@@ -44,13 +44,13 @@ From code: `import { verifyRecording } from "@accord/sdk/blackbox"` (browser-saf
 
 ## What a pass proves, and what it does not
 
-It proves that each on-chain entry is in a NEAR block approved by the block producers its receipt names and says what the chain says, that each agent record is the one its log entry sealed and chains to the log's head, and that every check ran from the file alone.
+It proves that each on-chain entry is in a NEAR block approved by the block producers its receipt names and says what the chain says, that each agent record is the one its log entry sealed and chains to a head the notary held on NEAR when it was checked, and that every check ran in the checker's browser or CLI, from the file and the notary's checkpoints.
 
 It does not prove:
 
 - that a receipt's head is NEAR's own: compare the head's hash with any NEAR node or explorer, or pin it (`--trust-head`, `--trust-producers`);
 - that a service sealed everything it did, or ran the configuration it sealed (the receipt log's limit);
-- that the log was not rewritten before a notary checkpoint covered it. The hosted log is checkpointed by `accord-keeper.testnet` on `notary.accord-v2.testnet` (the first checkpoint, entry `2`, is transaction `8xs1ga7ozMqdUEvjdTVF2x8jeUeoxA64UAzfZdkBhhYx` on 13 Dec 2026), at most every `RECEIPT_CHECKPOINT_SECS`: a record sealed after the newest checkpoint reads `not checked` until the next one;
+- that the log was not rewritten before a notary checkpoint covered it. The hosted log is checkpointed by `accord-keeper.testnet` on `notary.accord-v2.testnet` (the first checkpoint, entry `2`, is transaction `8xs1ga7ozMqdUEvjdTVF2x8jeUeoxA64UAzfZdkBhhYx` on 13 Dec 2026), at most every `RECEIPT_CHECKPOINT_SECS`: a record sealed after the newest checkpoint reads `not checked` until the next one, and so does every record checked with no notary read. A forger can rewrite a file's records, links and checkpoints so they agree with each other; only the checkpoints read from the notary catch that;
 - anything about a mandate's limits, the instructions or the negotiation transcript: a recording carries commitments and hashes, never those (claim 5 in `platform/GOAL.md`).
 
 ## Limits today

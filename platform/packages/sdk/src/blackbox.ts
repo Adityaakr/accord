@@ -6,13 +6,16 @@
 //     behind it and NEAR light-client proofs to a head approved by the block producers the receipt names.
 //   - `log`: the off-chain records about it from the receipt log (receiptlog.ts): what the demo agent meant to do and
 //     what came back, its decision for each inbox message, and the configuration Accord's services ran under, as a
-//     slice of the hash chain from the first record included to the log's head, with the notary checkpoints read when
-//     it was recorded.
+//     slice of the hash chain from the first record included to the first notary checkpoint after the last one (or
+//     the log's head), with the notary checkpoints the recorder read.
 //
 // Every entry is checked with the existing verifiers (`verifyReceipt`; the log's binding, signature and chain rules)
 // and reads `pass`, `fail` or `not checked`. A check that could not run is `not checked` with its reason, never a pass:
-// a receipt's `absent` domain and the log's `pending` anchor both read `not checked`. `recorded_at` and `gaps` are the
-// recorder's own notes and no check covers them; the report says so.
+// a receipt's `absent` domain and the log's anchor without a notary read both read `not checked`. The checkpoints a
+// file carries are the recorder's copy, never the notary's word: `anchor` compares the walk only with checkpoints the
+// verifier read from the notary contract itself (`BlackboxOptions.notary`), and a signature passes only from a key
+// the verifier pins (`trustedKeys`, else `LOG_SIGNERS`), never from the key the entry names. `recorded_at` and `gaps`
+// are the recorder's own notes and no check covers them; the report says so.
 //
 // Pure and browser-safe (no near-api-js, no Node built-ins): the website's /blackbox page and /verify run this file.
 
@@ -46,8 +49,7 @@ export interface LogSegment {
   links: LogLink[];
   entries: LogEntry[];
   checkpoints: LogCheckpoint[];
-  /** Where the log's head is checkpointed: the notary contract and the account that checkpoints this log. A recorder
-   *  reads `checkpoints` from there on chain (the app's word is not taken for them). */
+  /** The notary the recorder read `checkpoints` from (a note: a verifier reads its own notary, `NOTARIES`). */
   notary?: { contract: string; account: string };
 }
 
@@ -56,11 +58,20 @@ export const NOTARIES: Partial<Record<Network, { contract: string; account: stri
   testnet: { contract: "notary.accord-v2.testnet", account: "accord-keeper.testnet" },
 };
 
-/** Where to read a slice's checkpoints: the slice's own `notary`, else the network's hosted notary. */
-export const notaryFor = (seg: LogSegment, network: Network): { contract: string; account: string } | null => {
-  const n = seg.notary;
-  return n && typeof n.contract === "string" && typeof n.account === "string" ? n : (NOTARIES[network] ?? null);
-};
+/** Where to read a slice's checkpoints: the network's hosted notary, never one a file or an app names. */
+export const notaryFor = (network: Network): { contract: string; account: string } | null => NOTARIES[network] ?? null;
+
+/** The keys the hosted services sign receipt-log entries with. None yet: the hosted services set no
+ *  `ACCORD_RECEIPT_KEY` (docs/receipt-log.md), so their entries are unsigned and a signed entry needs `trustedKeys`. */
+export const LOG_SIGNERS: Partial<Record<Network, readonly string[]>> = { testnet: [] };
+
+export interface BlackboxOptions extends VerifyReceiptOptions {
+  /** The checkpoints the verifier read from the notary contract on chain itself. Without them `anchor` is `not
+   *  checked`: the checkpoints inside a file are never taken. */
+  notary?: { contract: string; checkpoints: readonly LogCheckpoint[] };
+  /** Keys a log entry's signature must come from; absent: `LOG_SIGNERS` for the recording's network. */
+  trustedKeys?: readonly string[];
+}
 
 /** The slice with its checkpoints replaced by those read from the notary on chain (for its own log only). */
 export const withCheckpoints = (seg: LogSegment, notary: { contract: string; account: string }, onChain: readonly LogCheckpoint[]): LogSegment =>
@@ -214,12 +225,13 @@ interface SegmentCheck {
 }
 
 /**
- * The log slice checked offline: each entry's record hashes to its binding hash and to its link (binding), its
- * signature verifies (signature), walking the links from `prev` reproduces its entry hash and its `prev` (chain), and
- * a notary checkpoint at or after it is reached by the walk (anchor). An entry no checkpoint covers yet reads `not
- * checked` for anchor: until then whoever keeps the log could rewrite it.
+ * The log slice checked: each entry's record hashes to its binding hash and to its link (binding), its signature
+ * verifies and comes from a pinned key (signature), walking the links from `prev` reproduces its entry hash and its
+ * `prev` (chain), and a checkpoint read from the notary at or after it is reached by the walk (anchor). Without a
+ * notary read, or before a checkpoint covers it, anchor reads `not checked`: until then whoever keeps the log could
+ * rewrite it.
  */
-export function checkLogSegment(seg: LogSegment, subject: Recording["subject"]): SegmentCheck {
+export function checkLogSegment(seg: LogSegment, subject: Recording["subject"], o: Pick<BlackboxOptions, "notary" | "trustedKeys"> = {}): SegmentCheck {
   const problems: string[] = [];
   const empty = (why: string): SegmentCheck => ({ entries: [], problems: [why], summary: { name: String(seg?.log ?? ""), from: 0, head_seq: -1, head: "", entries: 0, anchored: null, checkpoints: 0 } });
   if (!isObj(seg) || typeof seg.log !== "string" || !Number.isInteger(seg.from) || seg.from < 0 || typeof seg.prev !== "string" || !Array.isArray(seg.links) || !Array.isArray(seg.entries)) {
@@ -244,13 +256,14 @@ export function checkLogSegment(seg: LogSegment, subject: Recording["subject"]):
   // checkpoints: each one inside the slice must be reached; the newest reached one anchors every entry at or below it
   let anchored: SegmentCheck["summary"]["anchored"] = null;
   const broken: number[] = [];
-  const cps = [...(Array.isArray(seg.checkpoints) ? seg.checkpoints : [])].sort((a, b) => a.seq - b.seq);
+  const notary = o.notary;
+  const cps = [...(notary?.checkpoints ?? [])].filter((c) => isObj(c) && c.log === seg.log && Number.isInteger(c.seq)).sort((a, b) => a.seq - b.seq);
   for (const c of cps) {
-    if (!isObj(c) || c.log !== seg.log || !Number.isInteger(c.seq)) { problems.push("a checkpoint is malformed or for another log"); continue; }
     if (c.seq < seg.from || c.seq > headSeq) continue; // outside the slice: nothing here to compare it with
-    if (hashAt(c.seq) === c.head) anchored = { seq: c.seq, head: c.head, ...(c.tx ? { tx: c.tx } : {}), ...(c.contract ? { contract: c.contract } : {}), ...(typeof c.block === "number" ? { block: c.block } : {}) };
+    if (hashAt(c.seq) === c.head) anchored = { seq: c.seq, head: c.head, ...(c.tx ? { tx: c.tx } : {}), contract: notary!.contract, ...(typeof c.block === "number" ? { block: c.block } : {}) };
     else broken.push(c.seq);
   }
+  const trusted = new Set(o.trustedKeys ?? LOG_SIGNERS[subject.network] ?? []);
 
   const seen = new Set<number>();
   const entries = seg.entries.map((e): BlackboxEntry => {
@@ -276,7 +289,12 @@ export function checkLogSegment(seg: LogSegment, subject: Recording["subject"]):
 
     if (e.sig) {
       const good = verifySignature(String(e.binding_hash), e.sig) && (!link || link.sig_hash === sigHash(e.sig));
-      checks.push({ name: "signature", status: good ? "pass" : "fail", detail: good ? `ed25519 by ${short(e.sig.public_key, 16)} over its binding hash` : "the signature does not verify, or is not the one the chain holds" });
+      const known = isObj(e.sig) && trusted.has(String(e.sig.public_key));
+      checks.push({
+        name: "signature",
+        status: good && known ? "pass" : "fail",
+        detail: !good ? "the signature does not verify, or is not the one the chain holds" : known ? `ed25519 by ${short(e.sig.public_key, 16)} over its binding hash` : `signed by ${short(String(e.sig.public_key), 16)}, not a key this check trusts`,
+      });
     } else {
       checks.push({ name: "signature", status: "not checked", detail: "unsigned: the service that sealed it held no receipt key" });
     }
@@ -297,7 +315,7 @@ export function checkLogSegment(seg: LogSegment, subject: Recording["subject"]):
     const cut = broken.find((b) => b >= seq);
     if (cut !== undefined) checks.push({ name: "anchor", status: "fail", detail: `the chain does not reach the notary's checkpoint at ${cut}: the log was rewritten` });
     else if (anchored && anchored.seq >= seq) checks.push({ name: "anchor", status: "pass", detail: `reaches the notary checkpoint at ${anchored.seq}${anchored.tx ? ` (tx ${short(anchored.tx)})` : ""}${anchored.contract ? ` on ${anchored.contract}` : ""}${anchored.block !== undefined ? ` in block ${anchored.block}` : ""}` });
-    else checks.push({ name: "anchor", status: "not checked", detail: cps.length ? `no notary checkpoint at or after entry ${seq} yet: until one is written, whoever keeps the log could rewrite it` : "no notary checkpoint in this recording: until one is written, whoever keeps the log could rewrite it" });
+    else checks.push({ name: "anchor", status: "not checked", detail: !notary ? "needs a notary read: the checkpoints a file carries are not the notary's word" : cps.length ? `no checkpoint on ${notary.contract} at or after entry ${seq} yet: until one is written, whoever keeps the log could rewrite it` : `no checkpoint of ${seg.log} on ${notary.contract}: until one is written, whoever keeps the log could rewrite it` });
 
     const about = aboutOf(record, subject.agreement);
     if (!about) checks.unshift({ name: "subject", status: "fail", detail: `the record is about neither ${subject.agreement} nor a service's configuration` });
@@ -353,10 +371,11 @@ export function summarise(entries: BlackboxEntry[]): Pick<BlackboxReport, "count
 }
 
 /**
- * Checks a whole recording with no network. Never throws: a file that is not a recording is a report with a problem
- * and no entries.
+ * Checks a whole recording with no network of its own: the log's anchor is checked only against `opts.notary`, the
+ * checkpoints the caller read from the notary contract. Never throws: a file that is not a recording is a report with
+ * a problem and no entries.
  */
-export function verifyRecording(file: unknown, opts: VerifyReceiptOptions = {}): BlackboxReport {
+export function verifyRecording(file: unknown, opts: BlackboxOptions = {}): BlackboxReport {
   const unchecked = ["recorded_at and gaps are the recorder's own notes: no check covers them"];
   const bad = (why: string): BlackboxReport => ({
     ok: false, status: "fail", agreement: "", network: null, entries: [], counts: { pass: 0, fail: 0, not_checked: 0 },
@@ -376,7 +395,7 @@ export function verifyRecording(file: unknown, opts: VerifyReceiptOptions = {}):
   }
 }
 
-function checkRecording(f: Recording, opts: VerifyReceiptOptions, unchecked: string[]): BlackboxReport {
+function checkRecording(f: Recording, opts: BlackboxOptions, unchecked: string[]): BlackboxReport {
   const problems: string[] = [];
   const entries = f.receipts.map((r) => checkChainReceipt(r, f.subject, opts));
   const dup = new Set<string>();
@@ -386,7 +405,7 @@ function checkRecording(f: Recording, opts: VerifyReceiptOptions, unchecked: str
   }
   let log: BlackboxReport["log"] = null;
   if (f.log !== null && f.log !== undefined) {
-    const s = checkLogSegment(f.log, f.subject);
+    const s = checkLogSegment(f.log, f.subject, opts);
     entries.push(...s.entries);
     problems.push(...s.problems);
     log = s.summary;

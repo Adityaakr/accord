@@ -11,8 +11,12 @@ import { checkReceiptText } from "../src/lib/receiptCheck"
 import { badgeMarkdown, badgeSnippet, BLACKBOX_EXAMPLE, EXAMPLE_ROWS } from "../src/content/blackbox"
 import { countsLine, entryLabel } from "../src/lib/blackboxView"
 
+const offline: ReadNotary = async () => { throw new Error("no network in tests") }
+
+const served = await checkRecordingText(a153, offline)
+
 describe("the recording this site serves", () => {
-  const c = checkRecordingText(a153)
+  const c = served
   if (!c.ok) throw new Error(c.error)
 
   it("checks every one of a153's events as a pass, in time order", () => {
@@ -30,10 +34,10 @@ describe("the recording this site serves", () => {
     for (const row of EXAMPLE_ROWS) expect(c.report.entries.some((e) => e.what === row.event && e.tx === row.tx), row.event).toBe(true)
   })
 
-  it("fails the entry whose record changes by one byte, and only that entry", () => {
+  it("fails the entry whose record changes by one byte, and only that entry", async () => {
     const i = a153.indexOf('"code":"ERR_PAYEE_MISMATCH"')
     expect(i).toBeGreaterThan(0)
-    const bad = checkRecordingText(`${a153.slice(0, i)}"code":"ERR_PAYEE_MISMATCX"${a153.slice(i + 27)}`)
+    const bad = await checkRecordingText(`${a153.slice(0, i)}"code":"ERR_PAYEE_MISMATCX"${a153.slice(i + 27)}`, offline)
     if (!bad.ok) throw new Error(bad.error)
     expect(bad.report.ok).toBe(false)
     expect(bad.report.counts).toEqual({ pass: 32, fail: 1, not_checked: 0 })
@@ -42,17 +46,17 @@ describe("the recording this site serves", () => {
     expect(f.checks.find((k) => k.name === "binding")!.status).toBe("fail")
   })
 
-  it("exports exactly the file that was checked, and /verify reads it as a recording", () => {
-    const again = checkRecordingText(recordingJson(c.recording))
+  it("exports exactly the file that was checked, and /verify reads it as a recording", async () => {
+    const again = await checkRecordingText(recordingJson(c.recording), offline)
     expect(again.ok && again.report.counts).toEqual(c.report.counts)
     const v = checkReceiptText(a153)
     expect(v.ok && v.recording).toEqual({ agreement: BLACKBOX_EXAMPLE.agreement, logRecords: 0 })
     expect(v.ok && v.receipts.every((r) => r.verdict.ok)).toBe(true)
   })
 
-  it("refuses a file that is not a recording", () => {
-    expect(checkRecordingText("nope")).toEqual({ ok: false, error: "The file is not JSON." })
-    expect(checkRecordingText(a6)).toMatchObject({ ok: false })
+  it("refuses a file that is not a recording", async () => {
+    expect(await checkRecordingText("nope", offline)).toEqual({ ok: false, error: "The file is not JSON." })
+    expect(await checkRecordingText(a6, offline)).toMatchObject({ ok: false })
   })
 })
 
@@ -86,11 +90,11 @@ describe("a live recording", () => {
     expect(done.recording.gaps[0]!.reason).toBe("this app does not serve the receipt log's slice yet")
     expect(seen.length).toBeGreaterThan(1)
     // the recording assembled live checks the same, whole, as a file
-    const file = checkRecordingText(recordingJson(done.recording))
+    const file = await checkRecordingText(recordingJson(done.recording), offline)
     expect(file.ok && file.report.counts).toEqual(done.report.counts)
   })
 
-  it("reads the log's checkpoints from the notary on NEAR, not from the app, and anchors the agent's records", async () => {
+  it("reads the log's checkpoints from the notary on NEAR, never from the app or the file, and anchors the agent's records", async () => {
     const log: LogEntry[] = []
     const seal = (r: Parameters<typeof sealRecord>[0]) => log.push(chainEntry("accord-ops", log.at(-1) ?? null, sealRecord(r)))
     seal({ schema: "accord.change.v1", kind: "params", ref: "service:agent#config", before_hash: null, after_hash: "ab".repeat(32), after: { planner: "literal" }, actor: { service: "agent" }, at: "2026-12-13T18:50:00.000Z" })
@@ -109,10 +113,21 @@ describe("a live recording", () => {
     expect(reads).toEqual(["notary.accord-v2.testnet accord-keeper.testnet accord-ops"])
     expect(done.report.counts).toEqual({ pass: 2, fail: 0, not_checked: 0 })
     expect(done.report.log?.anchored).toMatchObject({ seq: 1, contract: "notary.accord-v2.testnet", block: 281989478 })
-    // NEAR unreachable: the app's checkpoint is kept, it fails to match, and the recording says where it came from
-    const down = await recordLive(agreement, "/app", () => undefined, new AbortController().signal, async (url) => ({ ...(answers[url] ?? { status: 500, body: null }), retryAfter: null }), undefined, async () => { throw new Error("rpc down") })
-    expect(down.recording.gaps).toContainEqual({ what: "notary checkpoints", reason: "kept as the app reported them: notary.accord-v2.testnet could not be read from NEAR testnet" })
-    expect(down.report.counts.fail).toBe(2)
+    // NEAR unreachable: the app's checkpoint is not taken, the anchor reads not checked, and the recording says why
+    const down = await recordLive(agreement, "/app", () => undefined, new AbortController().signal, async (url) => ({ ...(answers[url] ?? { status: 500, body: null }), retryAfter: null }), undefined, offline)
+    expect(down.recording.gaps).toContainEqual({ what: "notary checkpoints", reason: "not read: notary.accord-v2.testnet could not be read from NEAR testnet; the checkpoints in the file are the app's and no check takes them" })
+    expect(down.report.counts).toEqual({ pass: 0, fail: 0, not_checked: 2 })
+
+    // a dropped file is checked against the notary read now: its own checkpoints, even rewritten to match, anchor nothing
+    const text = recordingJson({ ...done.recording, log: { ...done.recording.log!, checkpoints: [{ log: "accord-ops", seq: 1, head: log[1]!.entry_hash }] } })
+    const dropped = await checkRecordingText(text, offline)
+    expect(dropped.ok && dropped.report.counts).toEqual({ pass: 0, fail: 0, not_checked: 2 })
+    expect(dropped.ok && dropped.report.unchecked).toContain("the log's anchor is not checked: notary.accord-v2.testnet could not be read from NEAR testnet")
+    const read = await checkRecordingText(text, notary)
+    expect(read.ok && read.report.counts).toEqual({ pass: 2, fail: 0, not_checked: 0 })
+    const elsewhere: ReadNotary = async (contract, _account, name) => [{ log: name, seq: 1, head: "e".repeat(64), contract }]
+    const rewritten = await checkRecordingText(text, elsewhere)
+    expect(rewritten.ok && rewritten.report.counts).toEqual({ pass: 0, fail: 2, not_checked: 0 })
   })
 
   it("says why when the app does not know the agreement", async () => {

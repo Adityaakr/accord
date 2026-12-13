@@ -10,7 +10,7 @@ export interface ParsedArgs {
 /** Flags that never take a value. Every other `--flag` takes the next word. */
 export const BOOLEAN_FLAGS = new Set([
   "json", "raw", "help", "pay", "close", "waive-evidence", "acknowledge-warnings", "mutual", "wait", "all",
-  "require-signatures", "no-log",
+  "require-signatures",
 ]);
 
 export function parseArgv(argv: readonly string[]): ParsedArgs {

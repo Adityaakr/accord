@@ -31,21 +31,21 @@ export const BLACKBOX_DOC = `${LINKS.repo}/blob/main/docs/blackbox.md`
 export const HOLDS = [
   { name: "On-chain events", detail: "Every event the agreement contract emitted, each an accord.receipt.v1: the event, its transaction and NEAR light-client proofs to a head approved by the block producers the receipt names", status: "checked" },
   { name: "Agent records", detail: "What the demo agent read and meant to do before it signed, what came back, its decision for each inbox message, and the configuration Accord's services ran under, from the hash-chained receipt log", status: "checked" },
-  { name: "Notary checkpoints", detail: "The log's head, written on NEAR by Accord's keeper on notary.accord-v2.testnet and read from there by the recorder, not from the app, so a rewritten log shows. A record sealed after the newest checkpoint reads not checked until the next one", status: "checked" },
+  { name: "Notary checkpoints", detail: "The log's head, written on NEAR by Accord's keeper on notary.accord-v2.testnet. Whoever checks a recording reads them from there at that moment, never from the file or the app, so a rewritten log shows. Without that read, or for a record sealed after the newest checkpoint, the anchor reads not checked", status: "checked" },
   { name: "Attestation evidence", detail: "For a negotiation: the model keys the enclave verified (TDX and GPU) in the output it signed, and the sha256 of NEAR AI's report. From release 8 the signed output also binds the sha256 of the run's evidence file (the report, Intel's collateral, NVIDIA's answers), linked from the entry: make verify re-runs those checks from the file, the browser does not", status: "partial" },
 ] as const
 
 /** What a passing recording proves, and what it does not. Each line is inside GOAL.md's claims and their limits. */
 export const PROVES = [
   "Each on-chain entry is in a NEAR block approved by the block producers its receipt names, and says what the chain says: change one byte of its record and its binding check fails.",
-  "Each agent record hashes to the binding hash its log entry holds, and the entries chain to the log's head: an edited, removed or reordered record fails.",
-  "Every check runs in your browser, or with the CLI, from the file alone: no account, no key, nothing uploaded.",
+  "Each agent record hashes to the binding hash its log entry holds, and the entries chain to a head the notary holds on NEAR: an edited, removed or reordered record fails, even one re-sealed and re-chained, once a checkpoint read from the notary covers it.",
+  "Every check runs in your browser, or with the CLI: no account, no key, nothing uploaded. The only read is the notary's checkpoints, a view call to NEAR.",
 ] as const
 
 export const DOES_NOT = [
   "That the head is NEAR's own: compare its block hash with any NEAR node or explorer, or pin it with --trust-head.",
   "That a service sealed everything it did, or ran the configuration it sealed. The log proves only that what was sealed has not changed since.",
-  "That the log was not rewritten before a notary checkpoint covered it: a record sealed after the newest checkpoint reads not checked until the keeper writes the next one.",
+  "That the log was not rewritten before a notary checkpoint covered it: a record sealed after the newest checkpoint, or checked with no notary read, reads not checked. Checkpoints copied inside a file are never taken as the notary's word.",
   "Anything about a mandate's limits, the instructions or the negotiation transcript: a recording carries commitments and hashes, never those.",
 ] as const
 

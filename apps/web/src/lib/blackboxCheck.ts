@@ -1,6 +1,6 @@
 import {
   BLACKBOX_SCHEMA, checkChainReceipt, checkLogSegment, isRecording, notaryFor, summarise, verifyRecording, withCheckpoints,
-  type BlackboxEntry, type BlackboxReport, type LogSegment, type Recording,
+  type BlackboxEntry, type BlackboxOptions, type BlackboxReport, type LogSegment, type Recording,
 } from "@accord/sdk/blackbox"
 import { view } from "./nearVerify"
 import type { AccordReceipt } from "@accord/sdk/receipt"
@@ -9,7 +9,8 @@ export type { BlackboxEntry, BlackboxReport, Recording }
 
 /* /blackbox's recorder and checker, loaded only when a recording is opened (it carries the SDK's verifiers and their
    curves). Two ways in: a recording file (this site's sample or one the visitor drops), checked whole with
-   `verifyRecording`; or a live recording of any agreement of this app's factories, assembled in this browser from
+   `verifyRecording`, its log's anchor against the checkpoints this browser reads from the notary on NEAR (never the
+   ones in the file); or a live recording of any agreement of this app's factories, assembled in this browser from
    the app's public, keyless routes (the agreement's transactions, then one accord.receipt.v1 per transaction, then
    the receipt log's slice) and checked entry by entry as each part arrives, with the same code `accord blackbox
    verify` runs. Nothing is uploaded; the export is the exact file that was checked. */
@@ -19,7 +20,7 @@ export const MAX_RECORDING_BYTES = 40 * 1024 * 1024
 
 export type FileResult = { ok: true; recording: Recording; report: BlackboxReport } | { ok: false; error: string }
 
-export function checkRecordingText(text: string): FileResult {
+export async function checkRecordingText(text: string, notary: ReadNotary = readNotary, signal: AbortSignal = new AbortController().signal): Promise<FileResult> {
   let parsed: unknown
   try {
     parsed = JSON.parse(text)
@@ -27,12 +28,17 @@ export function checkRecordingText(text: string): FileResult {
     return { ok: false, error: "The file is not JSON." }
   }
   if (!isRecording(parsed)) return { ok: false, error: `The file is not a Black Box recording (${BLACKBOX_SCHEMA}). A single receipt is checked on /verify.` }
-  return { ok: true, recording: parsed, report: verifyRecording(parsed) }
+  const log = (parsed as { log?: { log?: unknown } | null }).log
+  if (typeof log?.log !== "string") return { ok: true, recording: parsed, report: verifyRecording(parsed) }
+  const read = await notaryRead(parsed.subject?.network, log.log, notary, signal)
+  const report = verifyRecording(parsed, "error" in read ? {} : { notary: read.notary })
+  if ("error" in read) report.unchecked.push(`the log's anchor is not checked: ${read.error}`)
+  return { ok: true, recording: parsed, report }
 }
 
-export async function checkRecordingFile(file: Blob): Promise<FileResult> {
+export async function checkRecordingFile(file: Blob, notary: ReadNotary = readNotary): Promise<FileResult> {
   if (file.size > MAX_RECORDING_BYTES) return { ok: false, error: "The file is larger than 40 MB, which no recording is." }
-  return checkRecordingText(await file.text())
+  return checkRecordingText(await file.text(), notary)
 }
 
 /** The recording as a file to download: exactly what was checked. */
@@ -102,6 +108,18 @@ export const readNotary: ReadNotary = async (contract, account, log, signal) => 
   }
 }
 
+/** The checkpoints of `log` on the network's hosted notary, read now from NEAR; the reason when they cannot be. */
+async function notaryRead(network: Recording["subject"]["network"] | undefined, log: string, read: ReadNotary, signal: AbortSignal): Promise<{ where: { contract: string; account: string }; notary: NonNullable<BlackboxOptions["notary"]> } | { error: string }> {
+  const where = network ? notaryFor(network) : null
+  if (!where) return { error: `no notary is known for ${network ?? "this network"}` }
+  try {
+    return { where, notary: { contract: where.contract, checkpoints: await read(where.contract, where.account, log, signal) } }
+  } catch (e) {
+    if (signal.aborted) throw e
+    return { error: `${where.contract} could not be read from NEAR ${network}` }
+  }
+}
+
 export async function recordLive(agreement: string, app: string, onProgress: (p: LiveProgress) => void, signal: AbortSignal, get: Get = defaultGet, now = () => new Date().toISOString(), notary: ReadNotary = readNotary): Promise<LiveProgress> {
   const recording: Recording = { schema: BLACKBOX_SCHEMA, subject: { agreement, network: agreement.endsWith(".testnet") ? "testnet" : "mainnet" }, recorded_at: now(), receipts: [], log: null, gaps: [] }
   const checked = new Map<string, BlackboxEntry>()
@@ -146,17 +164,11 @@ export async function recordLive(agreement: string, app: string, onProgress: (p:
     if (b?.segment) {
       // the checkpoints are read from the notary contract on NEAR, replacing the ones in the app's answer
       let seg = b.segment
-      const where = notaryFor(seg, recording.subject.network)
-      if (where) {
-        try {
-          seg = withCheckpoints(seg, where, await notary(where.contract, where.account, seg.log, signal))
-        } catch (e) {
-          if (signal.aborted) throw e
-          recording.gaps.push({ what: "notary checkpoints", reason: `kept as the app reported them: ${where.contract} could not be read from NEAR testnet` })
-        }
-      } else recording.gaps.push({ what: "notary checkpoints", reason: `kept as the app reported them: no notary is known for ${recording.subject.network}` })
+      const read = await notaryRead(recording.subject.network, seg.log, notary, signal)
+      if ("error" in read) recording.gaps.push({ what: "notary checkpoints", reason: `not read: ${read.error}; the checkpoints in the file are the app's and no check takes them` })
+      else seg = withCheckpoints(seg, read.where, read.notary.checkpoints)
       recording.log = seg
-      const s = checkLogSegment(seg, recording.subject)
+      const s = checkLogSegment(seg, recording.subject, "error" in read ? {} : { notary: read.notary })
       logEntries = s.entries
       logSummary = s.summary
       logProblems = s.problems

@@ -103,8 +103,8 @@ export function VerifyReceipt() {
       {result?.ok && result.recording ? (
         <p className={`${tl.note} ${styles.receiptNote}`} role="status">
           A Black Box recording of <span className="mono">{result.recording.agreement}</span>: its <span className="mono">{result.receipts.length}</span> on-chain receipts are checked below.
-          {result.recording.logRecords ? <> Its <span className="mono">{result.recording.logRecords}</span> agent records are checked with them on its replay page.</> : null}{" "}
-          <Link to={`/blackbox/${result.recording.agreement}`} className={tl.noteLink}>Replay it in order<Arrow /></Link>
+          {result.recording.logRecords ? <> Its <span className="mono">{result.recording.logRecords}</span> agent records are not checked here: drop this file on its replay page to check them.</> : null}{" "}
+          <Link to={`/blackbox/${result.recording.agreement}`} className={tl.noteLink}>Open its replay page<Arrow /></Link>
         </p>
       ) : null}
       {result?.ok ? result.receipts.map((r, i) => <ReceiptVerdictRows key={`${r.verdict.binding_hash}:${i}`} r={r} />) : null}

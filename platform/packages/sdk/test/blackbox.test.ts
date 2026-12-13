@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { KeyPair } from "near-api-js";
 import {
-  BLACKBOX_SCHEMA, NOTARIES, formatRecording, logSegment, notaryFor, recordingSummary, verifyRecording, withCheckpoints, type Recording,
+  BLACKBOX_SCHEMA, NOTARIES, formatRecording, logSegment, notaryFor, recordingSummary, verifyRecording as verifyWith, withCheckpoints,
+  type BlackboxOptions, type Recording,
 } from "../src/blackbox.js";
 import { chainEntry, sealRecord, type ActionRecord, type ChangeRecord, type LogEntry, type LogRecord } from "../src/receiptlog.js";
 import { receiptKey } from "../src/receiptkey.js";
@@ -26,11 +27,18 @@ const config: ChangeRecord = {
 };
 const other = (n: number): ActionRecord => ({ ...intent("a7.accord-v2.testnet", n), ref: `agent_action:x${n}` });
 
-function chain(records: LogRecord[]): LogEntry[] {
+function chain(records: LogRecord[], by = key): LogEntry[] {
   const out: LogEntry[] = [];
-  for (const r of records) out.push(chainEntry("accord-ops", out.at(-1) ?? null, sealRecord(r, key)));
+  for (const r of records) out.push(chainEntry("accord-ops", out.at(-1) ?? null, sealRecord(r, by)));
   return out;
 }
+
+// the sealer's key is the one this check pins, as a verifier pins a service's published key
+const verifyRecording = (f: unknown, o: BlackboxOptions = {}) => verifyWith(f, { trustedKeys: [key.publicKey], ...o });
+// checkpoints as if read from the notary contract at verify time
+const notaryRead = (...cps: { seq: number; head: string }[]): BlackboxOptions => ({
+  notary: { contract: "notary.accord-v2.testnet", checkpoints: cps.map((c) => ({ log: "accord-ops", ...c, block: 7 })) },
+});
 
 // seq 0 another room, 1 the agent's config, 2 a6's intent, 3 another room, 4 a6's intent, 5 another room
 const log = chain([other(1), config, intent(A6, 2), other(3), intent(A6, 4), other(5)]);
@@ -50,7 +58,7 @@ function recording(o: { checkpoints?: { seq: number; head: string }[]; from?: nu
 }
 
 describe("verifyRecording", () => {
-  it("checks a real receipt and the log slice; the log reads not checked until a notary checkpoint covers it", () => {
+  it("checks a real receipt and the log slice; with no notary read the log's anchor reads not checked", () => {
     const r = verifyRecording(recording());
     expect(r.problems).toEqual([]);
     expect(r.entries.map((e) => [e.source, e.what])).toEqual([
@@ -60,7 +68,7 @@ describe("verifyRecording", () => {
     expect(r.entries[1]!.about).toBe("context");
     for (const e of r.entries.slice(1)) {
       expect(e.status).toBe("not checked");
-      expect(e.checks.find((c) => c.name === "anchor")!.status).toBe("not checked");
+      expect(e.checks.find((c) => c.name === "anchor")).toMatchObject({ status: "not checked", detail: expect.stringMatching(/^needs a notary read/) });
       expect(e.checks.filter((c) => c.name !== "anchor").every((c) => c.status === "pass")).toBe(true);
     }
     expect(r.ok).toBe(true);
@@ -69,27 +77,63 @@ describe("verifyRecording", () => {
     expect(recordingSummary(r)).toBe("blackbox: ok · 4 entries · 1 pass · 0 fail · 3 not checked");
   });
 
-  it("passes every log entry a notary checkpoint covers, and only those", () => {
-    const r = verifyRecording(recording({ checkpoints: [{ seq: 2, head: log[2]!.entry_hash }] }));
+  it("passes every log entry a checkpoint read from the notary covers, and only those", () => {
+    const r = verifyRecording(recording(), notaryRead({ seq: 2, head: log[2]!.entry_hash }));
     const status = Object.fromEntries(r.entries.filter((e) => e.source === "log").map((e) => [e.position, e.status]));
     expect(status).toEqual({ 1: "pass", 2: "pass", 4: "not checked" });
-    const all = verifyRecording(recording({ checkpoints: [{ seq: 5, head: log[5]!.entry_hash }] }));
+    const all = verifyRecording(recording(), notaryRead({ seq: 5, head: log[5]!.entry_hash }, { seq: 9, head: "e".repeat(64) }));
     expect(all.status).toBe("pass");
     expect(all.counts).toEqual({ pass: 4, fail: 0, not_checked: 0 });
+    expect(all.entries.find((e) => e.source === "log")!.checks.find((c) => c.name === "anchor")!.detail).toBe("reaches the notary checkpoint at 5 on notary.accord-v2.testnet in block 7");
+    // a head the notary holds that the log does not reach: rewritten
+    expect(verifyRecording(recording(), notaryRead({ seq: 5, head: "f".repeat(64) })).status).toBe("fail");
   });
 
-  it("anchors against checkpoints read from the notary, replacing the ones the slice came with", () => {
-    const f = recording({ checkpoints: [{ seq: 5, head: "f".repeat(64) }] });
-    expect(verifyRecording(f).status).toBe("fail"); // a head the log does not reach: rewritten, or a forged checkpoint
-    const notary = notaryFor(f.log!, "testnet")!;
-    expect(notary).toEqual(NOTARIES.testnet);
-    expect(notaryFor({ ...f.log!, notary: { contract: "n.test", account: "k.test" } }, "testnet")).toEqual({ contract: "n.test", account: "k.test" });
-    const onChain = [{ log: "accord-ops", seq: 5, head: log[5]!.entry_hash, block: 7 }, { log: "other", seq: 1, head: "0".repeat(64) }];
-    const read = withCheckpoints(f.log!, notary, onChain);
+  it("never takes the checkpoints a file carries as the notary's word", () => {
+    for (const head of [log[5]!.entry_hash, "f".repeat(64)]) {
+      const r = verifyRecording(recording({ checkpoints: [{ seq: 5, head }] }));
+      expect(r.counts).toEqual({ pass: 1, fail: 0, not_checked: 3 });
+      expect(r.log!.anchored).toBeNull();
+    }
+    // the notary is the network's hosted one; a slice naming another changes nothing
+    const f = recording();
+    expect(notaryFor("testnet")).toEqual(NOTARIES.testnet);
+    expect(notaryFor("sandbox")).toBeNull();
+    const read = withCheckpoints({ ...f.log!, notary: { contract: "n.test", account: "k.test" } }, NOTARIES.testnet!, [{ log: "accord-ops", seq: 5, head: log[5]!.entry_hash, block: 7 }, { log: "other", seq: 1, head: "0".repeat(64) }]);
+    expect(read.notary).toEqual(NOTARIES.testnet);
     expect(read.checkpoints).toEqual([{ log: "accord-ops", seq: 5, head: log[5]!.entry_hash, block: 7, contract: "notary.accord-v2.testnet" }]);
-    const r = verifyRecording({ ...f, log: read });
-    expect(r.counts).toEqual({ pass: 4, fail: 0, not_checked: 0 });
-    expect(r.entries.find((e) => e.source === "log")!.checks.find((c) => c.name === "anchor")!.detail).toBe("reaches the notary checkpoint at 5 on notary.accord-v2.testnet in block 7");
+  });
+
+  it("a forged slice (record edited, re-sealed and re-chained by another key, checkpoint rewritten to match) never passes", () => {
+    const attacker = receiptKey(KeyPair.fromRandom("ed25519").toString());
+    const edited = intent(A6, 2);
+    (edited.data as { intent: { recipient: string } }).intent.recipient = "evil.testnet";
+    const forgedLog = chain([other(1), config, edited, other(3), intent(A6, 4), other(5)], attacker);
+    const f = recording();
+    f.log = logSegment(forgedLog.slice(1), mine, [{ log: "accord-ops", seq: 5, head: forgedLog[5]!.entry_hash, contract: "notary.accord-v2.testnet", tx: "Tx" }], forgedLog[0]!.entry_hash);
+
+    // offline: the file's own checkpoint anchors nothing, and the forger's key is not a trusted one
+    const offline = verifyRecording(f);
+    const logEntries = offline.entries.filter((e) => e.source === "log");
+    expect(logEntries.every((e) => e.status === "fail")).toBe(true);
+    expect(logEntries.every((e) => e.checks.find((c) => c.name === "signature")!.status === "fail")).toBe(true);
+    expect(logEntries.every((e) => e.checks.find((c) => c.name === "anchor")!.status === "not checked")).toBe(true);
+    expect(offline.ok).toBe(false);
+
+    // even trusting the forger's key, nothing passes without the notary, and the notary's real head fails the walk
+    const trusting = verifyWith(f, { trustedKeys: [attacker.publicKey] });
+    expect(trusting.entries.filter((e) => e.source === "log").every((e) => e.status === "not checked")).toBe(true);
+    const read = verifyWith(f, { trustedKeys: [attacker.publicKey], ...notaryRead({ seq: 5, head: log[5]!.entry_hash }) });
+    expect(read.entries.filter((e) => e.source === "log").every((e) => e.checks.find((c) => c.name === "anchor")!.status === "fail")).toBe(true);
+    expect(read.ok).toBe(false);
+  });
+
+  it("a signature passes only from a pinned key, never from the key the entry names", () => {
+    const r = verifyWith(recording()); // the hosted services publish no key yet (LOG_SIGNERS)
+    for (const e of r.entries.filter((x) => x.source === "log")) {
+      expect(e.status).toBe("fail");
+      expect(e.checks.find((c) => c.name === "signature")!.detail).toMatch(/not a key this check trusts/);
+    }
   });
 
   it("an edited on-chain record fails its receipt's binding", () => {
@@ -110,14 +154,14 @@ describe("verifyRecording", () => {
     expect(bad[0]!.checks.find((c) => c.name === "binding")!.status).toBe("fail");
   });
 
-  it("a re-sealed edit (new binding hash, new entry hash) fails chain, and a checkpoint shows the rewrite", () => {
-    const f = recording({ checkpoints: [{ seq: 5, head: log[5]!.entry_hash }] });
+  it("a re-sealed edit (new binding hash, new entry hash) fails chain, and a notary checkpoint shows the rewrite", () => {
+    const f = recording();
     const e = f.log!.entries[1]!;
     (e.record as ActionRecord).at = "2026-11-09T00:00:00.000Z";
     const forged = chainEntry("accord-ops", { seq: 1, entry_hash: e.prev }, sealRecord(e.record, key));
     f.log!.entries[1] = forged;
     f.log!.links[forged.seq - f.log!.from] = { binding_hash: forged.binding_hash, sig_hash: f.log!.links[1]!.sig_hash };
-    const r = verifyRecording(f);
+    const r = verifyRecording(f, notaryRead({ seq: 5, head: log[5]!.entry_hash }));
     expect(r.ok).toBe(false);
     const at2 = r.entries.find((x) => x.position === 2)!;
     expect(at2.status).toBe("fail");

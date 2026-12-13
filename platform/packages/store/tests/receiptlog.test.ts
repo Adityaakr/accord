@@ -79,7 +79,7 @@ describe("receipt log (file store)", () => {
     expect(refs.filter((r) => r === "service:agent#config")).toHaveLength(2);
     expect(refs.some((r) => r.startsWith("org:"))).toBe(false);
     const { verifyRecording } = await import("@accord/sdk");
-    const report = verifyRecording({ schema: "accord.blackbox.v1", subject: { agreement: "a1.test", network: "testnet" }, recorded_at: "", receipts: [], log: segment, gaps: [] });
+    const report = verifyRecording({ schema: "accord.blackbox.v1", subject: { agreement: "a1.test", network: "testnet" }, recorded_at: "", receipts: [], log: segment, gaps: [] }, { trustedKeys: [KeyPair.fromString(key as never).getPublicKey().toString()] });
     expect(report.problems).toEqual([]);
     expect(report.counts).toEqual({ pass: 0, fail: 0, not_checked: 5 });
     expect((await s.receipts.segmentFor("a2.test")).segment).toBeNull();
@@ -87,6 +87,17 @@ describe("receipt log (file store)", () => {
     const capped = await s.receipts.segmentFor("a1.test", { maxLinks: 2 });
     expect(capped.segment).toBeNull();
     expect(capped.gap).toMatch(/more than 2 entries/);
+  });
+
+  it("ends an agreement's slice at the first checkpoint after its last record, not at the log's head", async () => {
+    const mine = (await s.receipts.list()).filter((e) => e.record.ref.startsWith("agent_action:") || e.record.ref.startsWith("inbox:"));
+    const last = mine.at(-1)!;
+    await s.receipts.recordCheckpoint({ log: last.log, seq: last.seq, head: last.entry_hash, contract: "notary.test", tx: "TXL" });
+    await s.receipts.sealConfig("service:later#config", "params", { n: 1 }, { service: "later" });
+    await s.receipts.sealConfig("service:later#config", "params", { n: 2 }, { service: "later" });
+    const { segment } = await s.receipts.segmentFor("a1.test");
+    expect(segment!.from + segment!.links.length - 1).toBe(last.seq);
+    expect((await s.receipts.head())!.seq).toBeGreaterThan(last.seq);
   });
 
   it("verifies the whole log, and finds an edit made to the file behind its back", async () => {

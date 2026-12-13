@@ -17,13 +17,14 @@ const AG = fixture.agreement;
 let receipts: AccordReceipt[] = [];
 let segment: LogSegment;
 let sealed: LogEntry[] = [];
+const key = receiptKey(KeyPair.fromRandom("ed25519").toString());
+const TRUST = ["--trust-key", key.publicKey];
 beforeAll(async () => {
   const b = new ReceiptBuilder({
     network: fixture.network, now: () => fixture.built_at,
     call: async <T>(method: string, params: object): Promise<T> => fixture.calls[jcs({ method, params })] as T,
   });
   for (const tx of fixture.txs) receipts.push(...(await b.forTransaction(AG, tx)));
-  const key = receiptKey(KeyPair.fromRandom("ed25519").toString());
   const log: LogEntry[] = [];
   const seal = (r: Parameters<typeof sealRecord>[0]) => log.push(chainEntry("accord-ops", log.at(-1) ?? null, sealRecord(r, key)));
   seal({ schema: "accord.change.v1", kind: "params", ref: "service:agent#config", before_hash: null, after_hash: "ab".repeat(32), after: { planner: "literal" }, actor: { service: "agent" }, at: "2026-11-08T22:00:00.000Z" });
@@ -51,22 +52,24 @@ async function cli(argv: string[], o: { files?: Record<string, string>; builder?
 }
 
 describe("accord blackbox", () => {
-  it("builds a recording from the chain and the app's log slice, and verifies it offline", async () => {
+  it("builds a recording from the chain and the app's log slice, and verifies it offline with the anchor not checked", async () => {
     const b = await cli(["blackbox", "build", "--agreement", AG, "--out", "rec.json", "--app", "https://app.example/app/"]);
     expect(b.stderr).toBe("");
     expect(b.code).toBe(0);
     expect(b.urls).toEqual([`https://app.example/app/api/blackbox/${AG}/log`]);
     expect(b.stdout).toContain(`wrote     rec.json · ${receipts.length} on-chain receipt`);
     expect(b.stdout).toContain("2 log records (entries 0..2)");
-    const v = await cli(["blackbox", "verify", "rec.json"], { files: b.files });
+    expect(b.stdout).toContain("gap       notary checkpoints: not read: notary.accord-v2.testnet could not be read (reading the notary needs the network)");
+    const v = await cli(["blackbox", "verify", "rec.json", ...TRUST], { files: b.files });
     expect(v.code).toBe(0);
     expect(v.stdout.split("\n").at(-1)).toBe(`blackbox: ok · ${receipts.length + 2} entries · ${receipts.length} pass · 0 fail · 2 not checked`);
-    expect(v.stdout).toMatch(/anchor {6}not checked {1}no notary checkpoint in this recording/);
+    expect(v.stdout).toMatch(/anchor {6}not checked {1}needs a notary read/);
+    expect(v.stdout).toContain("note      the log's anchor is not checked: notary.accord-v2.testnet could not be read");
     // the same file is a receipt bundle to `accord receipt verify`
     expect((await cli(["receipt", "verify", "rec.json"], { files: b.files })).code).toBe(0);
   });
 
-  it("reads the checkpoints from the notary on chain, not from the app, and anchors the log records", async () => {
+  it("reads the checkpoints from the notary on chain, never from the app or the file, and anchors the log records", async () => {
     const reads: string[] = [];
     const forged = { ...segment, checkpoints: [{ log: "accord-ops", seq: 2, head: "f".repeat(64) }] };
     const notary: Deps["readCheckpoints"] = async (contract, account, log) => {
@@ -77,12 +80,25 @@ describe("accord blackbox", () => {
     expect(b.code).toBe(0);
     expect(reads).toEqual(["notary.accord-v2.testnet accord-keeper.testnet accord-ops"]);
     expect(b.stdout).not.toContain("gap");
-    const v = await cli(["blackbox", "verify", "rec.json"], { files: b.files });
+    expect(b.stdout).toContain(`check     ${receipts.length} pass · 2 fail`); // the build pins no signing key
+    const v = await cli(["blackbox", "verify", "rec.json", ...TRUST], { files: b.files, notary });
     expect(v.stdout.split("\n").at(-1)).toBe(`blackbox: ok · ${receipts.length + 2} entries · ${receipts.length + 2} pass · 0 fail · 0 not checked`);
     expect(v.stdout).toContain("anchored at 2");
-    // without the network the app's checkpoints are kept and the recording says so
-    const offline = await cli(["blackbox", "build", "--agreement", AG, "--out", "rec.json"]);
-    expect(offline.stdout).toContain("gap       notary checkpoints: kept as the app reported them: notary.accord-v2.testnet could not be read (reading the notary needs the network)");
+    // the same file verified without the notary: its own checkpoints anchor nothing
+    const offline = await cli(["blackbox", "verify", "rec.json", ...TRUST], { files: b.files });
+    expect(offline.stdout.split("\n").at(-1)).toBe(`blackbox: ok · ${receipts.length + 2} entries · ${receipts.length} pass · 0 fail · 2 not checked`);
+    // a file whose checkpoint was rewritten to a head the notary never held: the notary read still decides
+    const rewritten = b.files["rec.json"]!.replace(sealed[2]!.entry_hash, "f".repeat(64));
+    expect(rewritten).not.toBe(b.files["rec.json"]);
+    const r = await cli(["blackbox", "verify", "w.json", ...TRUST], { files: { "w.json": rewritten }, notary });
+    expect(r.stdout).toContain("anchored at 2");
+  });
+
+  it("a log entry signed by a key it was not told to trust fails signature", async () => {
+    const b = await cli(["blackbox", "build", "--agreement", AG, "--out", "rec.json"]);
+    const v = await cli(["blackbox", "verify", "rec.json"], { files: b.files });
+    expect(v.code).toBe(1);
+    expect(v.stdout).toMatch(/signature {3}fail {8}signed by ed25519:.*not a key this check trusts/);
   });
 
   it("one changed byte in an on-chain record or a log record fails the matching check and exits 1", async () => {
@@ -90,25 +106,22 @@ describe("accord blackbox", () => {
     const text = b.files["rec.json"]!;
     const chain = text.replace(`"block_height": ${receipts[0]!.record.chain.block_height}`, `"block_height": ${receipts[0]!.record.chain.block_height + 1}`);
     expect(chain).not.toBe(text);
-    const c = await cli(["blackbox", "verify", "x.json", "--json"], { files: { "x.json": chain } });
+    const c = await cli(["blackbox", "verify", "x.json", "--json", ...TRUST], { files: { "x.json": chain } });
     expect(c.code).toBe(1);
     const cr = JSON.parse(c.stdout) as BlackboxReport;
     expect(cr.entries.find((e) => e.status === "fail")!.checks.find((k) => k.name === "binding")!.status).toBe("fail");
 
     const offchain = text.replace('"recipient": "evil.testnet"', '"recipient": "evil.testneu"');
     expect(offchain).not.toBe(text);
-    const l = await cli(["blackbox", "verify", "y.json"], { files: { "y.json": offchain } });
+    const l = await cli(["blackbox", "verify", "y.json", ...TRUST], { files: { "y.json": offchain } });
     expect(l.code).toBe(1);
     expect(l.stdout).toMatch(/binding {5}fail {8}the record does not hash to its binding hash/);
   });
 
-  it("says plainly when the log could not be read, and --no-log leaves it out", async () => {
+  it("says plainly when the log could not be read", async () => {
     const down = await cli(["blackbox", "build", "--agreement", AG, "--out", "r.json"], { log: { status: 503, body: { error: "the receipt log could not be read right now" } } });
     expect(down.code).toBe(0);
     expect(down.stdout).toContain("gap       receipt log: https://accordweb-production.up.railway.app/app/api/blackbox/");
-    const none = await cli(["blackbox", "build", "--agreement", AG, "--out", "r.json", "--no-log"]);
-    expect(none.urls).toEqual([]);
-    expect(JSON.parse(none.files["r.json"]!)).toMatchObject({ log: null, gaps: [{ what: "receipt log", reason: "left out with --no-log" }] });
   });
 
   it("fails when there is nothing to record, and on a file that is not a recording", async () => {

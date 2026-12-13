@@ -47,7 +47,7 @@ export function BlackboxRecording() {
     void Promise.all([fetch(BLACKBOX_EXAMPLE.file), checker()]).then(async ([r, c]) => {
       if (n !== latest.current) return
       if (!r.ok) { setState({ phase: "error", error: "The recording could not be loaded from this site." }); return }
-      const res = c.checkRecordingText(await r.text())
+      const res = await c.checkRecordingText(await r.text())
       if (n !== latest.current) return
       setState(res.ok ? { phase: "ready", source: "file", recording: res.recording, report: res.report } : { phase: "error", error: res.error })
     }).catch(() => { if (n === latest.current) setState({ phase: "error", error: "The recording could not be loaded from this site." }) })
@@ -104,7 +104,7 @@ export function BlackboxRecording() {
           <Drop onFile={dropped} />
           {valid ? <BadgeBlock agreement={agreement} /> : null}
           <p className={`${tl.note} ${vs.receiptNote}`}>
-            A pass means the entry is consistent with itself and with the chain or log it names. Trust in an on-chain entry starts at its head block: compare the head&apos;s hash with any NEAR node or explorer. Trust in an agent record starts at the notary checkpoint it reaches, read from <span className="mono">notary.accord-v2.testnet</span> on NEAR; a record sealed after the newest checkpoint reads not checked until the next one.{" "}
+            A pass means the entry is consistent with itself and with the chain or log it names. Trust in an on-chain entry starts at its head block: compare the head&apos;s hash with any NEAR node or explorer. Trust in an agent record starts at the notary checkpoint it reaches, read by this browser from <span className="mono">notary.accord-v2.testnet</span> on NEAR when it checks the recording, never taken from the file; when NEAR cannot be read, or a record was sealed after the newest checkpoint, its anchor reads not checked. A signed record passes only from a key Accord publishes, and the hosted services publish none yet.{" "}
             <a href={BLACKBOX_DOC} target="_blank" rel="noreferrer" className={tl.noteLink}>What each check proves</a>
             <Link to="/blackbox" className={tl.noteLink}>About Black Box<Arrow /></Link>
           </p>

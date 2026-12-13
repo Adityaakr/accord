@@ -30,7 +30,7 @@ export function BlackBox() {
     try {
       const [r, c] = await Promise.all([fetch(BLACKBOX_EXAMPLE.file), import("../lib/blackboxCheck")])
       if (!r.ok) throw new Error("not served")
-      const res = c.checkRecordingText(await r.text())
+      const res = await c.checkRecordingText(await r.text())
       if (!res.ok) throw new Error(res.error)
       const byKey: Record<string, string> = {}
       for (const e of res.report.entries) if (e.tx) byKey[`${e.what}:${e.tx}`] ??= e.status

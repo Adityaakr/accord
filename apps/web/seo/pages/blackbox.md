@@ -32,7 +32,7 @@ What a recording holds accord.blackbox.v1
 
 - 02 Agent records What the demo agent read and meant to do before it signed, what came back, its decision for each inbox message, and the configuration Accord's services ran under, from the hash-chained receipt log checked
 
-- 03 Notary checkpoints The log's head, written on NEAR by Accord's keeper on notary.accord-v2.testnet and read from there by the recorder, not from the app, so a rewritten log shows. A record sealed after the newest checkpoint reads not checked until the next one checked
+- 03 Notary checkpoints The log's head, written on NEAR by Accord's keeper on notary.accord-v2.testnet. Whoever checks a recording reads them from there at that moment, never from the file or the app, so a rewritten log shows. Without that read, or for a record sealed after the newest checkpoint, the anchor reads not checked checked
 
 - 04 Attestation evidence For a negotiation: the model keys the enclave verified (TDX and GPU) in the output it signed, and the sha256 of NEAR AI's report. Recordings carry the raw report once the builder stores it (release 8 evidence files, in review) partial
 
@@ -40,9 +40,9 @@ What a pass proves
 
 - 01 Each on-chain entry is in a NEAR block approved by the block producers its receipt names, and says what the chain says: change one byte of its record and its binding check fails.
 
-- 02 Each agent record hashes to the binding hash its log entry holds, and the entries chain to the log's head: an edited, removed or reordered record fails.
+- 02 Each agent record hashes to the binding hash its log entry holds, and the entries chain to a head the notary holds on NEAR: an edited, removed or reordered record fails, even one re-sealed and re-chained, once a checkpoint read from the notary covers it.
 
-- 03 Every check runs in your browser, or with the CLI, from the file alone: no account, no key, nothing uploaded.
+- 03 Every check runs in your browser, or with the CLI: no account, no key, nothing uploaded. The only read is the notary's checkpoints, a view call to NEAR.
 
 What it does not prove
 
@@ -50,7 +50,7 @@ What it does not prove
 
 - 02 That a service sealed everything it did, or ran the configuration it sealed. The log proves only that what was sealed has not changed since.
 
-- 03 That the log was not rewritten before a notary checkpoint covered it: a record sealed after the newest checkpoint reads not checked until the keeper writes the next one.
+- 03 That the log was not rewritten before a notary checkpoint covered it: a record sealed after the newest checkpoint, or checked with no notary read, reads not checked. Checkpoints copied inside a file are never taken as the notary's word.
 
 - 04 Anything about a mandate's limits, the instructions or the negotiation transcript: a recording carries commitments and hashes, never those.
 
