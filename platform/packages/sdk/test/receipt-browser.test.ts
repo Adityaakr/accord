@@ -44,7 +44,7 @@ describe("@accord/sdk/receipt in the browser", () => {
     for (const file of ["a13-revoke.receipt.json", "a6-negotiation.receipt.json"]) {
       const r = JSON.parse(sample(file));
       expect(verifyReceipt(r).ok, file).toBe(true);
-      r.record.block_height += 1;
+      r.record.chain.block_height += 1;
       expect(verifyReceipt(r).ok, `${file} altered`).toBe(false);
     }
   }, 30_000);
