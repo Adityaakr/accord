@@ -59,8 +59,13 @@ pub fn run(input: &Value, deps: &Deps) -> Value {
             &keys::signing_key(&deps.seed, OBSERVER_SIGN_INFO),
             &accord_jobkit::pq::pq_signing_key(&deps.seed, accord_jobkit::pq::OBSERVER_PQ_INFO),
         ),
+        "pq_pubkey" => accord_jobkit::pq::pq_key_output(
+            JOB,
+            &keys::signing_key(&deps.seed, OBSERVER_SIGN_INFO),
+            &accord_jobkit::pq::pq_signing_key(&deps.seed, accord_jobkit::pq::OBSERVER_PQ_INFO),
+        ),
         "observe" => observe(input, deps).unwrap_or_else(|e| error_output("observe", e)),
-        other => error_output(other, "unknown mode: expected pubkey or observe"),
+        other => error_output(other, "unknown mode: expected pubkey, pq_pubkey or observe"),
     }
 }
 

@@ -64,8 +64,13 @@ pub fn run(input: &Value, deps: &Deps) -> Value {
             &keys::signing_key(&deps.seed, PAYEE_SIGN_INFO),
             &accord_jobkit::pq::pq_signing_key(&deps.seed, accord_jobkit::pq::PAYEE_PQ_INFO),
         ),
+        "pq_pubkey" => accord_jobkit::pq::pq_key_output(
+            JOB,
+            &keys::signing_key(&deps.seed, PAYEE_SIGN_INFO),
+            &accord_jobkit::pq::pq_signing_key(&deps.seed, accord_jobkit::pq::PAYEE_PQ_INFO),
+        ),
         "prove" => prove(input, deps).unwrap_or_else(|e| error_output("prove", e)),
-        other => error_output(other, "unknown mode: expected pubkey or prove"),
+        other => error_output(other, "unknown mode: expected pubkey, pq_pubkey or prove"),
     }
 }
 

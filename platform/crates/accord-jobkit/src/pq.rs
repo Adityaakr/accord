@@ -61,6 +61,33 @@ pub fn pubkey_output(job: &str, ed: &crate::keys::SigningKey, pq: &PqSigningKey)
     )
 }
 
+/// The `pq_pubkey` mode's answer (release 8): the whole ML-DSA-65 public key, `{mode, job, signing_pubkey,
+/// pq_pubkey, pq_pubkey_sha256}` signed by the job's ed25519 key. The `pubkey` output names the key only by its
+/// sha256 (the releases account pays OutLayer for an answer under 1 KB); this mode publishes the key itself once per
+/// release, so a reader can pin it and check `sig_pq` without trusting whoever hands them the key.
+pub fn pq_key_output(job: &str, ed: &crate::keys::SigningKey, pq: &PqSigningKey) -> Value {
+    use base64::Engine;
+    crate::keys::sign(
+        json!({"mode": "pq_pubkey", "job": job, "signing_pubkey": crate::keys::pubkey_string(&ed.verifying_key()),
+               "pq_pubkey": base64::engine::general_purpose::STANDARD.encode(pq_pubkey_bytes(pq)),
+               "pq_pubkey_sha256": pq_pubkey_sha256(pq)}),
+        ed,
+    )
+}
+
+/// The ML-DSA-65 public key a `pq_pubkey` output carries, when it is the right size and hashes to the
+/// `pq_pubkey_sha256` the output names.
+pub fn pq_key_from_output(output: &Value) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(output.get("pq_pubkey")?.as_str()?)
+        .ok()?;
+    let named = output.get("pq_pubkey_sha256")?.as_str()?;
+    (bytes.len() == PUBKEY_BYTES
+        && accord_core::hash::to_hex(&accord_core::hash::sha256(&bytes)) == named)
+        .then_some(bytes)
+}
+
 /// The bytes `sig_pq` signs: `JCS(output without "sig" and "sig_pq")`.
 pub fn pq_signed_bytes(output: &Value) -> Vec<u8> {
     let mut v = output.clone();

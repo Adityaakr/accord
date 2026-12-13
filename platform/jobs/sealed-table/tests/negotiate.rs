@@ -593,6 +593,27 @@ fn pubkey_output_passes_the_factorys_checks() {
     );
 }
 
+#[test]
+fn the_pq_pubkey_mode_publishes_the_key_the_pubkey_output_names() {
+    let host = TestHost::offline();
+    let src = FixtureSource::new("procurement");
+    let short = run::handle(&host, &src, &json!({"mode": "pubkey"}), Ok(secrets()));
+    let full = run::handle(&host, &src, &json!({"mode": "pq_pubkey"}), Ok(secrets()));
+    assert_eq!(full["mode"], "pq_pubkey");
+    assert_eq!(full["signing_pubkey"], short["signing_pubkey"]);
+    assert!(verify(
+        &full,
+        &keys::signing_key(&test_seed()).verifying_key()
+    ));
+    let bytes = STANDARD
+        .decode(full["pq_pubkey"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(
+        to_hex(&accord_core::hash::sha256(&bytes)),
+        short["pq_pubkey_sha256"].as_str().unwrap()
+    );
+}
+
 /// The answer's schema follows the agreement's kind: procurement allows only `"atlas": null`, market making only the
 /// object (a procurement quote with `atlas` filled ended `a3.accord-v2.testnet` in WALK_AWAY, 8 Nov 2026).
 #[test]

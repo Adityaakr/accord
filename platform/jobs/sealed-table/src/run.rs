@@ -501,8 +501,13 @@ pub fn handle(
     };
     match mode.as_str() {
         "pubkey" => keys::pubkey_output(&secrets.seed),
+        "pq_pubkey" => accord_jobkit::pq::pq_key_output(
+            keys::JOB,
+            &keys::signing_key(&secrets.seed),
+            &keys::pq_signing_key(&secrets.seed),
+        ),
         "negotiate" => negotiate(host, src, input, &secrets),
-        other => accord_jobkit::error_output(other, "mode must be pubkey or negotiate"),
+        other => accord_jobkit::error_output(other, "mode must be pubkey, pq_pubkey or negotiate"),
     }
 }
 
@@ -511,7 +516,7 @@ pub fn secrets_from_env(mode: &str) -> Result<Secrets, String> {
     let seed = accord_jobkit::keys::seed_from_env(keys::SEED_VAR)?;
     let api_key = match std::env::var(NEARAI_KEY_VAR) {
         Ok(k) if !k.trim().is_empty() => k.trim().to_string(),
-        _ if mode == "pubkey" => String::new(),
+        _ if mode == "pubkey" || mode == "pq_pubkey" => String::new(),
         _ => return Err(format!("{NEARAI_KEY_VAR} is not set")),
     };
     Ok(Secrets { seed, api_key })

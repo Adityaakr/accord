@@ -291,6 +291,10 @@ fn slots_outside_the_terms_and_other_kinds_are_refused() {
 #[test]
 fn pubkey_mode_is_deterministic_and_matches_the_observation_key() {
     let a = run(&json!({"mode": "pubkey"}), &deps(&FixtureHttp::new()));
+    assert_pq_key_matches(
+        &a,
+        &run(&json!({"mode": "pq_pubkey"}), &deps(&FixtureHttp::new())),
+    );
     let b = run(&json!({"mode": "pubkey"}), &deps(&FixtureHttp::new()));
     assert_eq!(a, b);
     assert_eq!(a["job"], "observer");
@@ -366,4 +370,27 @@ fn an_account_outside_the_factory_is_refused_before_mainnet() {
         },
     );
     assert_eq!(out["status"], "error", "{out}");
+}
+
+/// Release 8: the `pq_pubkey` mode publishes the whole ML-DSA-65 key the `pubkey` output names by hash, under the
+/// same ed25519 key.
+fn assert_pq_key_matches(pubkey: &serde_json::Value, pq: &serde_json::Value) {
+    assert_eq!(pq["mode"], "pq_pubkey");
+    assert_eq!(pq["job"], pubkey["job"]);
+    assert_eq!(pq["signing_pubkey"], pubkey["signing_pubkey"]);
+    let key = keys::parse_pubkey(pq["signing_pubkey"].as_str().unwrap()).unwrap();
+    assert!(keys::verify(pq, &key));
+    assert!(
+        accord_jobkit::pq::pq_key_from_output(pq).is_some(),
+        "a whole key that hashes to its name"
+    );
+    assert_eq!(pubkey["pq_pubkey_sha256"], pq["pq_pubkey_sha256"]);
+    let mut other = pq.clone();
+    other["pq_pubkey_sha256"] = serde_json::json!("00".repeat(32));
+    assert!(accord_jobkit::pq::pq_key_from_output(&other).is_none());
+    let short = accord_core::hash::jcs(pubkey).len();
+    assert!(
+        short < 1024,
+        "the pubkey output stays under OutLayer's 1 KB storage threshold: {short} bytes"
+    );
 }
