@@ -53,6 +53,21 @@ export const DOES_NOT = [
 export const BADGE_PATH = "/blackbox/badge.svg"
 export const BADGE_ALT = "Recorded by Accord Black Box"
 
+/** The site's public origin, the one seo/routes.mjs prerenders for. */
+export const SITE_ORIGIN = "https://accordweb-production.up.railway.app"
+
+/** The origin a badge snippet links to: the page's own when it is a public https origin, else the site's (a local,
+ *  snapshot or prerender run never publishes a link to itself). */
+export function badgeOrigin(origin: string | undefined): string {
+  try {
+    const u = new URL(origin ?? "")
+    const local = /^(localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\])$/.test(u.hostname) || u.hostname.endsWith(".localhost")
+    return u.protocol === "https:" && !local ? u.origin : SITE_ORIGIN
+  } catch {
+    return SITE_ORIGIN
+  }
+}
+
 /** The HTML another site pastes: the badge, linking to this agreement's public recording. */
 export function badgeSnippet(origin: string, agreement: string): string {
   return `<a href="${origin}/blackbox/${agreement}" title="Replay and check this agent's recording"><img src="${origin}${BADGE_PATH}" alt="${BADGE_ALT}" width="214" height="28"></a>`

@@ -86,9 +86,9 @@ Check a recording file Drop an accord.blackbox.v1 file, from this page's export 
 
 Show it on your site static, links to the recording
 
-<a href="http://localhost:5180/blackbox/a153.accord-v2.testnet" title="Replay and check this agent's recording"><img src="http://localhost:5180/blackbox/badge.svg" alt="Recorded by Accord Black Box" width="232" height="28"></a>
+<a href="https://accordweb-production.up.railway.app/blackbox/a153.accord-v2.testnet" title="Replay and check this agent's recording"><img src="https://accordweb-production.up.railway.app/blackbox/badge.svg" alt="Recorded by Accord Black Box" width="214" height="28"></a>
 
-[![Recorded by Accord Black Box](http://localhost:5180/blackbox/badge.svg)](http://localhost:5180/blackbox/a153.accord-v2.testnet)
+[![Recorded by Accord Black Box](https://accordweb-production.up.railway.app/blackbox/badge.svg)](https://accordweb-production.up.railway.app/blackbox/a153.accord-v2.testnet)
 
 The badge is a fixed picture: it never shows a result. It links to /blackbox/a153.accord-v2.testnet, where the recording is checked in the visitor's own browser.
 

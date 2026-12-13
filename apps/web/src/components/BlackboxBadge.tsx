@@ -1,5 +1,5 @@
 import { CopyButton } from "./CopyButton"
-import { BADGE_ALT, BADGE_PATH, badgeMarkdown, badgeSnippet } from "../content/blackbox"
+import { BADGE_ALT, BADGE_PATH, badgeMarkdown, badgeOrigin, badgeSnippet } from "../content/blackbox"
 import { recordingPath } from "../lib/blackboxView"
 import tl from "../styles/Timeline.module.css"
 import styles from "../pages/Blackbox.module.css"
@@ -7,11 +7,9 @@ import styles from "../pages/Blackbox.module.css"
 /* The Black Box badge (public/blackbox/badge.svg) and the HTML and Markdown another site pastes to show it, linked to
    one agreement's public recording. On /blackbox and on each recording's page. */
 
-const SITE = typeof window === "undefined" ? "" : window.location.origin
-
 /** The badge another site shows, and the snippet that links it to one agreement's public recording. */
 export function BadgeBlock({ agreement }: { agreement: string }) {
-  const origin = SITE || "https://accordweb-production.up.railway.app"
+  const origin = badgeOrigin(typeof window === "undefined" ? undefined : window.location.origin)
   const html = badgeSnippet(origin, agreement)
   const md = badgeMarkdown(origin, agreement)
   return (

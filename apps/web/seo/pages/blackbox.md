@@ -34,7 +34,7 @@ What a recording holds accord.blackbox.v1
 
 - 03 Notary checkpoints The log's head, written on NEAR by Accord's keeper on notary.accord-v2.testnet. Whoever checks a recording reads them from there at that moment, never from the file or the app, so a rewritten log shows. Without that read, or for a record sealed after the newest checkpoint, the anchor reads not checked checked
 
-- 04 Attestation evidence For a negotiation: the model keys the enclave verified (TDX and GPU) in the output it signed, and the sha256 of NEAR AI's report. Recordings carry the raw report once the builder stores it (release 8 evidence files, in review) partial
+- 04 Attestation evidence For a negotiation: the model keys the enclave verified (TDX and GPU) in the output it signed, and the sha256 of NEAR AI's report. From release 8 the signed output also binds the sha256 of the run's evidence file (the report, Intel's collateral, NVIDIA's answers), linked from the entry: make verify re-runs those checks from the file, the browser does not partial
 
 What a pass proves
 
@@ -66,8 +66,8 @@ On the example's file (export it from its page) the last line reads blackbox: ok
 
 Show it on your site static, links to the recording
 
-<a href="http://localhost:5180/blackbox/a153.accord-v2.testnet" title="Replay and check this agent's recording"><img src="http://localhost:5180/blackbox/badge.svg" alt="Recorded by Accord Black Box" width="232" height="28"></a>
+<a href="https://accordweb-production.up.railway.app/blackbox/a153.accord-v2.testnet" title="Replay and check this agent's recording"><img src="https://accordweb-production.up.railway.app/blackbox/badge.svg" alt="Recorded by Accord Black Box" width="214" height="28"></a>
 
-[![Recorded by Accord Black Box](http://localhost:5180/blackbox/badge.svg)](http://localhost:5180/blackbox/a153.accord-v2.testnet)
+[![Recorded by Accord Black Box](https://accordweb-production.up.railway.app/blackbox/badge.svg)](https://accordweb-production.up.railway.app/blackbox/a153.accord-v2.testnet)
 
 The badge is a fixed picture: it never shows a result. It links to /blackbox/a153.accord-v2.testnet, where the recording is checked in the visitor's own browser.

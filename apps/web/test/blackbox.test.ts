@@ -8,7 +8,7 @@ import { checkRecordingText, recordLive, recordingJson, type LiveProgress, type 
 import { NOTARIES, logSegment } from "@accord/sdk/blackbox"
 import { chainEntry, sealRecord, type LogEntry } from "../../../platform/packages/sdk/src/receiptlog"
 import { checkReceiptText } from "../src/lib/receiptCheck"
-import { badgeMarkdown, badgeSnippet, BLACKBOX_EXAMPLE, EXAMPLE_ROWS } from "../src/content/blackbox"
+import { badgeMarkdown, badgeOrigin, badgeSnippet, BLACKBOX_EXAMPLE, EXAMPLE_ROWS } from "../src/content/blackbox"
 import { countsLine, entryLabel } from "../src/lib/blackboxView"
 
 const offline: ReadNotary = async () => { throw new Error("no network in tests") }
@@ -148,5 +148,11 @@ describe("the badge", () => {
     expect(html).toBe(`<a href="https://example.org/blackbox/${BLACKBOX_EXAMPLE.agreement}" title="Replay and check this agent's recording"><img src="https://example.org/blackbox/badge.svg" alt="Recorded by Accord Black Box" width="214" height="28"></a>`)
     expect(badgeMarkdown("https://example.org", "a1.testnet")).toBe("[![Recorded by Accord Black Box](https://example.org/blackbox/badge.svg)](https://example.org/blackbox/a1.testnet)")
     expect(html).not.toMatch(/pass|verified|ok/i)
+  })
+
+  it("links to the public site from a local, snapshot or prerender run, and to the page's own public origin otherwise", () => {
+    const site = "https://accordweb-production.up.railway.app" // SITE_URL in seo/routes.mjs
+    for (const o of [undefined, "", "null", "http://localhost:5180", "http://127.0.0.1:4173", "http://[::1]:3000", "http://example.org", "https://app.localhost"]) expect(badgeOrigin(o), String(o)).toBe(site)
+    expect(badgeOrigin("https://useaccord.tech")).toBe("https://useaccord.tech")
   })
 })
