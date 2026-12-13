@@ -124,7 +124,7 @@ describe("a live recording", () => {
 describe("the badge", () => {
   it("links to the agreement's recording and never claims a result", () => {
     const html = badgeSnippet("https://example.org", BLACKBOX_EXAMPLE.agreement)
-    expect(html).toBe(`<a href="https://example.org/blackbox/${BLACKBOX_EXAMPLE.agreement}" title="Replay and check this agent's recording"><img src="https://example.org/blackbox/badge.svg" alt="Recorded by Accord Black Box" width="232" height="28"></a>`)
+    expect(html).toBe(`<a href="https://example.org/blackbox/${BLACKBOX_EXAMPLE.agreement}" title="Replay and check this agent's recording"><img src="https://example.org/blackbox/badge.svg" alt="Recorded by Accord Black Box" width="214" height="28"></a>`)
     expect(badgeMarkdown("https://example.org", "a1.testnet")).toBe("[![Recorded by Accord Black Box](https://example.org/blackbox/badge.svg)](https://example.org/blackbox/a1.testnet)")
     expect(html).not.toMatch(/pass|verified|ok/i)
   })

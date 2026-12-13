@@ -18,7 +18,7 @@ export function BadgeBlock({ agreement }: { agreement: string }) {
     <div id="badge" className={tl.group}>
       <p className={tl.groupLabel}><span>Show it on your site</span><span className={tl.groupMeta}>static, links to the recording</span></p>
       <div className={styles.badgeRow}>
-        <a href={recordingPath(agreement)} className={styles.badgeLink}><img src={BADGE_PATH} alt={BADGE_ALT} width={232} height={28} /></a>
+        <a href={recordingPath(agreement)} className={styles.badgeLink}><img src={BADGE_PATH} alt={BADGE_ALT} width={214} height={28} /></a>
       </div>
       {[{ label: "HTML", text: html }, { label: "Markdown", text: md }].map((s) => (
         <div key={s.label} className={tl.cmdRow}>

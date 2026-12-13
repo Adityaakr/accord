@@ -101,7 +101,7 @@ export function BlackBox() {
           A pass proves each event is in a NEAR block approved by the producers its receipt names, and each agent record is unchanged since it was sealed. It does not prove a service sealed everything it did. Agent records are anchored by checkpoints on <span className="mono">notary.accord-v2.testnet</span>; one sealed after the newest checkpoint reads not checked until the next.
         </p>
         <Link to="/blackbox#badge" className={styles.badge} aria-label="Show the Black Box badge on your site">
-          <img src={BADGE_PATH} alt={BADGE_ALT} width={232} height={28} loading="lazy" />
+          <img src={BADGE_PATH} alt={BADGE_ALT} width={214} height={28} loading="lazy" />
         </Link>
       </Appear>
     </section>

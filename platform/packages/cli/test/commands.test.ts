@@ -235,7 +235,7 @@ describe("other commands", () => {
   it("every listed command is dispatched", async () => {
     const { COMMANDS } = await import("../src/commands.js");
     expect(Object.keys(COMMANDS).sort()).toEqual([
-      "accept", "agent", "approve", "check", "claim", "close", "create", "deliver", "dispute", "exception", "fund", "fund-quote",
+      "accept", "agent", "approve", "blackbox", "check", "claim", "close", "create", "deliver", "dispute", "exception", "fund", "fund-quote",
       "log", "negotiate", "pay", "period", "receipt", "receipts", "recipient", "recycle", "refusals", "seal", "sealed-check", "show", "tender",
       "verify", "watch", "withdraw",
     ]);

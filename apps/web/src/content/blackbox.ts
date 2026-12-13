@@ -55,7 +55,7 @@ export const BADGE_ALT = "Recorded by Accord Black Box"
 
 /** The HTML another site pastes: the badge, linking to this agreement's public recording. */
 export function badgeSnippet(origin: string, agreement: string): string {
-  return `<a href="${origin}/blackbox/${agreement}" title="Replay and check this agent's recording"><img src="${origin}${BADGE_PATH}" alt="${BADGE_ALT}" width="232" height="28"></a>`
+  return `<a href="${origin}/blackbox/${agreement}" title="Replay and check this agent's recording"><img src="${origin}${BADGE_PATH}" alt="${BADGE_ALT}" width="214" height="28"></a>`
 }
 
 /** The same in Markdown, for a README. */
