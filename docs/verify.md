@@ -45,11 +45,23 @@ On release 7 (23 Nov 2026) the key runs ran on the current worker build, and `ma
 
 On 14 Nov 2026 `make verify DEAL=a10.accord-v2.testnet` printed `code hash ECgsrZwy… = release 4`, `release   sealed-table run 13987 = task 28880 · wasm 7c832ce9… · outlayer-verify proven · payee run 13988 = task 28881 · wasm 24071443… · outlayer-verify proven · observer run 13989 = task 28882 · wasm 8240179a… · outlayer-verify proven · ok` and the same last line; `make verify-usdc DEAL=a1.accord-usdc.testnet` checks the Circle USDC deal. A release 5 agreement, `make verify DEAL=a52.accord-v2.testnet`, printed `code hash ECgsrZwy… = release 5` and `release   sealed-table run 15085 = task 30189 · wasm 64a354a0… · outlayer-verify proven · payee run 15086 = task 30191 · wasm b5a0c473… · outlayer-verify proven · observer run 15082 = task 30185 · wasm 0dcc55e8… · outlayer-verify proven · ok` (it is only negotiated, so `payee` is `not checked`: `verify: 6 checks ok · 1 not checked`). Without `outlayer-verify`, a52's last line is `verify: 4 checks ok · 1 partial · 2 not checked`. Releases 4 and 5 run the same agreement code (`ECgsrZwy…`) and differ in the enclave job builds and keys; `verify` reads the release number from the factory's record for the agreement, then checks the code hash and all three job keys against that release.
 
+On release 8 (13 Dec 2026, `platform/DECISIONS.md` section 42) `sealed` also checks the ML-DSA-65 co-signature under the key `@accord/sdk` pins for the release, never one the output supplies. `model` first looks for the run's own evidence file, the one the signed output binds by `model.evidence_sha256`, and re-runs the enclave's checks on it offline at the run's time: the TDX quotes against the kept Intel collateral, NVIDIA's kept signed tokens, the report hash and the response signers. Only when the file is missing does it fall back to today's report, and the line says why. `make verify DEAL=a152.accord-v2.testnet` (the first release 8 negotiation, before the evidence store was deployed, so its file was not kept) printed:
+
+```
+  code      code hash 5mrq8QVs… = release 8 (global by hash) · no deploy method · ok
+  sealed    outcome signature ok · ML-DSA-65 co-signature verifies under the pinned key · terms hash recomputed · 3 model responses recovered to verified keys · model z-ai/glm-5.3-flash as agreed · commitments match · agreement matches · ok
+  release   sealed-table run 167867 = task 468335 · wasm 0a4bd4e3… · outlayer-verify proven · payee run 167870 = task 468339 · wasm a59d266d… · outlayer-verify proven · observer run 167871 = task 468341 · wasm ac7a9db3… · outlayer-verify proven · ok
+  model     z-ai/glm-5.3-flash · … · GPU evidence accepted by NVIDIA NRAS for each (token signature checked) · … · the run's evidence file not checked: the evidence store has no file 29ed8605eee3… · ok
+  payee     no active recipient · not checked
+verify: 6 checks ok · 1 not checked
+```
+
 ## More runs
 
 | Agreement | What it shows |
 | --- | --- |
 | `a10`, `a11`, `a13.accord-v2.testnet` | Release 4 (the security-review fixes): negotiate, fund, pay, refused redirect; an attack refused three ways (`ERR_PAYEE_MISMATCH`, `ERR_AMOUNT_MISMATCH`, `ERR_CANARY`, `0.00` moved); revoke, then a new key pays |
+| `a152.accord-v2.testnet` | Release 8 (13 Dec 2026): `make negotiate`, `Attested` on attempt 1 with an `11408`-byte output carrying `sig_pq`, `protocol_sha256` and `model.evidence_sha256` |
 | `a104`, `a106`, `a107.accord-v2.testnet` | Release 7 (23 Nov 2026): `make negotiate` (`Attested` in `253 s`, held for OutLayer's queue first); the wallet-free flow on the hosted app (paid, redirect refused `ERR_PAYEE_MISMATCH`, revoked, closed); `make demo` from fresh accounts (`demo: full loop in 2:28`). `make verify`: `7 checks ok` on `a106` and `a107` |
 | `a102`, `a103.accord-v2.testnet` | Release 6 on 22 Nov 2026: every attempt refused by OutLayer with `output_storage_unpaid` (the reason for release 7), `No deal`; `a103`'s deposit withdrawn |
 | `a52.accord-v2.testnet`, `a3.accord-usdc.testnet` | Release 5 (10 Nov 2026): negotiated by the reviewed Sealed Table build `64a354a0…` (`33.00 tUSDC` and `14.00 USDC`, 3 items each, attestation ok, `ERR_SEALED` both ways) |

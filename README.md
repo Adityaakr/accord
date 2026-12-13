@@ -74,7 +74,14 @@ Each agreement keeps the release it was created on; `make verify` reads the rele
 | 4 | `ECgsrZwy…` (the security-review fixes) | release 3's builds | `a10.accord-v2.testnet` |
 | 5, current on both factories from 10 Nov 2026 | `ECgsrZwy…` | `64a354a0…` · `b5a0c473…` · `0dcc55e8…` (the reviewed builds) | `a65`, `a70`, `a82.accord-v2.testnet` |
 | 6, current on `accord-v2.testnet` from 14 Nov 2026 | `ECgsrZwy…` | `4312ad08…` (one model key on several instances) · `b5a0c473…` · `0dcc55e8…` | `a84`, `a91.accord-v2.testnet` |
-| 7, current on both factories since 23 Nov 2026 | `HTzLMKPJ…` (deposits that hold OutLayer's stored output) | `76f11310…` · `12b7f0e9…` · `9e54b086…` (RPC fallbacks off the deprecated near.org hosts) | `a104`, `a106`, `a107.accord-v2.testnet` |
+| 7, current on both factories from 23 Nov 2026 (still on `accord-usdc.testnet`) | `HTzLMKPJ…` (deposits that hold OutLayer's stored output) | `76f11310…` · `12b7f0e9…` · `9e54b086…` (RPC fallbacks off the deprecated near.org hosts) | `a104`, `a106`, `a107.accord-v2.testnet` |
+| 8, current on `accord-v2.testnet` since 13 Dec 2026 | `5mrq8QVs…` (an outcome from another model is refused; events name what changed) | `0a4bd4e3…` (the run's evidence file, NVIDIA's token checked) · `a59d266d…` · `ac7a9db3…` (ML-DSA-65 co-signatures) | `a152.accord-v2.testnet` |
+
+Release 8 (`platform/DECISIONS.md` section 42):
+
+- **Evidence file.** The Sealed Table keeps what its attestation checks read: NEAR AI's report byte for byte, the Intel collateral and NVIDIA's signed answers. It keeps them in a file its signed output binds by sha256, posted to the app's evidence store. `make verify` then fetches the file and re-runs those checks offline at the run's time, so `model` speaks about the negotiating run itself, not the model as served today. When the file is missing, the line says so and falls back to today's report.
+- **Co-signature.** Sealed Table and Payee outputs add an ML-DSA-65 signature (`sig_pq`). `make verify` checks it under keys pinned in `@accord/sdk`, never under a key the output supplies (`sealed    … ML-DSA-65 co-signature verifies under the pinned key …`). The contract still checks the ed25519 signature only.
+- **Limits.** The store reaches the hosted app when this release's app code deploys: earlier release 8 runs, such as `a152`, kept no file and read `the run's evidence file not checked`. NVIDIA's key is the one the enclave read from NVIDIA's published set; its x5c chain is not walked.
 
 ## Event receipts
 

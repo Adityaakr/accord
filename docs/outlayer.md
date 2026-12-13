@@ -44,7 +44,7 @@ for any job output of `1024` bytes or more until the request settles, and releas
 for its storage; the payment had 44702776900000000000000 left after the run's cost. ..."` ([`4FqBXLF8…`](https://testnet.nearblocks.io/txns/4FqBXLF85jhX47wuq5phhLMtgp6Cb68jADNNcSTdaits)). The app
 said the enclave had answered late, and its demo panel that the limits did not overlap: neither was true.
 
-**Release 7** (23 Nov 2026, current on both factories) attaches OutLayer's worst-case cost for the run's limits plus the
+**Release 7** (23 Nov 2026; still current on `accord-usdc.testnet`, and release 8 on `accord-v2.testnet` since 13 Dec 2026 keeps the same deposits) attaches OutLayer's worst-case cost for the run's limits plus the
 storage of the largest answer the contract reads (`16` KiB), with a quarter on top: about `0.22` NEAR per Sealed Table or
 Payee run. The unused part is refunded, so the margin costs nothing. `make check-deploy` holds those deposits against
 OutLayer's live `estimate_execution_cost` view, so a further price rise fails the release check, not the next room.

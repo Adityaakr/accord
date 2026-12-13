@@ -230,14 +230,14 @@ Panic `ERR_UNAUTHORIZED` unless `predecessor == current_account_id` and `signer_
 
 ### 4.5 `on_sealed_result`
 
-`#[private]`. Read `#[callback_result] Result<SealedOutput, PromiseError>`. Accept only when: the result is present and parses; `ed25519_verify(sig, JCS(output without sig), sealed_table.signing_pubkey)`; `output.agreement == current_account_id`; `output.request_nonce` equals the stored one; both commitments equal the stored ones; `output.release == release`; for `terms`, `terms.params_hash == jcs_sha256(params)`, `terms::structural` passes and `terms_hash == jcs_sha256(terms)`. Otherwise an infrastructure failure: attempt plus one, back to `Ready`; after `3`, `NoDeal{INFRASTRUCTURE}` (nothing was funded yet).
+`#[private]`. Read `#[callback_result] Result<SealedOutput, PromiseError>`. Accept only when: the result is present and parses; `ed25519_verify(sig, JCS(output without sig), sealed_table.signing_pubkey)`; `output.agreement == current_account_id`; `output.request_nonce` equals the stored one; both commitments equal the stored ones; `output.release == release`; for `terms`, `terms.params_hash == jcs_sha256(params)`, `terms::structural` passes and `terms_hash == jcs_sha256(terms)`; from release 8, `model.id` is the agreement's `model` (only a `BAD_INPUT` outcome, reached before any model call, may name none; reason `model differs`). Otherwise an infrastructure failure: attempt plus one, back to `Ready`; after `3`, `NoDeal{INFRASTRUCTURE}` (nothing was funded yet).
 
 ### 4.6 Events (`standard: "accord"`, `version: "1.0.0"`)
 
 | Event | Data |
 | --- | --- |
-| `agreement_created` | `agreement, kind, buyer, vendor, authority, token, release, mode` |
-| `mandate_committed` | `role, commitment` |
+| `agreement_created` | `agreement, kind, buyer, vendor, authority, token, release, mode`; from release 8 also `params_hash` (hex sha256 of `JCS(params)`, the hash approved terms carry), `model`, `canaries` |
+| `mandate_committed` | `role, commitment`; from release 8 also `replaces` (the commitment this one replaced, `null` for the first) and `at` |
 | `negotiation_requested` | `request_nonce, attempt` |
 | `negotiation_failed` | `attempt, reason` |
 | `terms_proposed` | `terms_hash, total, items, transcript_hash, model, rounds` |
@@ -247,7 +247,7 @@ Panic `ERR_UNAUTHORIZED` unless `predecessor == current_account_id` and `signer_
 | `funded` | `from, amount, total_funded` |
 | `recipient_proposed` / `recipient_proven` / `recipient_proof_failed` / `recipient_approved` / `recipient_accepted` / `recipient_active` / `recipient_change_cancelled` | `version, account, domain, rating, reasons, by, active_at` as relevant |
 | `agent_key_installed` | `public_key, allowance` |
-| `agent_key_revoked` | `public_key, reason` (`buyer`, `canary`, `refusal_limit`) |
+| `agent_key_revoked` | `public_key, reason` (`buyer`, `canary`, `refusal_limit`); from release 8, `refusal_seq` (the refusal that revoked it) on `canary` and `refusal_limit` |
 | `delivery_submitted` / `delivery_accepted` / `delivery_disputed` | `item, evidence_hash, uri, by` (`buyer` or `window`), `reason` |
 | `act_refused` | `seq, code, item, amount, recipient, signer, via` (`agent`, `claim`, `close`) |
 | `payment_sent` | `payment_id, item, amount, recipient, via` (`agent`, `claim`, `close`) |
@@ -399,6 +399,8 @@ Procurement, buyer: `total ≤ max_total`; `items ≤ max_items`; every `due_off
 
 Every job: reads what it needs from the agreement's state over the RPC endpoints compiled into its build (release 7 builds; testnet: `https://test.rpc.fastnear.com` with `https://near-testnet.drpc.org` as fallback; mainnet for the observer: `https://free.rpc.fastnear.com` and `https://near.drpc.org`, archival `https://archival-rpc.mainnet.fastnear.com` first per check 0.7; release 6 and earlier builds fell back to the deprecated `rpc.*.near.org` hosts), never from caller-supplied URLs or values; uses `optimistic` finality with retries for up to `15 s` for state written moments earlier; signs every output with its seed-derived ed25519 key over the raw bytes of `JCS(output without sig)`, carried as `"sig"`. Every job also has a `pubkey` mode that returns its signing key (and, for the Sealed Table, the mandate key), requested on chain by the keyless `releases.<factory>` account.
 
+Release 8 builds (`DECISIONS.md` section 42) add a post-quantum co-signature. Each job derives an ML-DSA-65 key (FIPS 204, RustCrypto `ml-dsa 0.1.3`) from its own seed (`HKDF(seed, "accord/<job>/sign-pq/v1")`). The `pubkey` output names it as `pq_pubkey_sha256` (hex sha256 of the 1952-byte public key), and the Sealed Table's also carries `protocol_sha256`, so each stays under OutLayer's 1 KB storage threshold. A `pq_pubkey` mode returns `{mode: "pq_pubkey", job, signing_pubkey, pq_pubkey (base64), pq_pubkey_sha256, sig}`; it runs once per release, and readers pin its keys (`fixtures/releases/<factory>/<n>/pq.json`, `@accord/sdk` `PQ_KEYS`). Sealed Table and Payee outputs carry `pq_pubkey_sha256` and `sig_pq`, standard base64 of a 3309-byte deterministic ML-DSA-65 signature with an empty context over `JCS(output without sig and sig_pq)`; `sig` (ed25519) then covers everything except `sig`, `sig_pq` included. The contract checks `sig` only. Observations stay ed25519 only.
+
 ### 7.1 Sealed Table
 
 Input: `{"mode": "negotiate", "agreement": "a7.accord-v2.testnet", "request_nonce": "<64 hex>"}`. Everything else (status, parties, kind, release, model, params, commitments, ciphertexts) is read from state.
@@ -413,17 +415,41 @@ Output:
   "documents": { "buyer": "<base64>", "vendor": "<base64>" },
   "model": { "id": "z-ai/glm-5.3-flash", "nonce": "…", "gateway": { "signing_address": "…", "tdx": "ok | not_checked", "compose_hash": "…" },
              "candidates": [ { "signing_address": "0x…", "tdx": "ok | not_checked", "gpu": "ok | not_checked", "compose_hash": "…" } ],
-             "report_sha256": "…", "e2ee": false },
+             "report_sha256": "…", "e2ee": false, "evidence_sha256": "…" },
   "responses": [ { "chat_id": "…", "request_hash": "…", "response_hash": "…", "signature": "0x…", "signer": "0x…" } ],
   "usage": { "prompt_tokens": 0, "completion_tokens": 0, "cost_usd_micros": 0 },
+  "protocol_sha256": "…", "pq_pubkey_sha256": "…", "sig_pq": "…",
   "sig": "…" }
 ```
+
+Release 8 fields:
+
+- `protocol_sha256` is the hex sha256 of `JCS({buyer_prompt, vendor_prompt, message_schema, temperature, max_tokens, reasoning_effort, max_reasons})`, the negotiation's fixed instructions. The same hash is in the release's `pubkey` output.
+- `model.evidence_sha256` is the hex sha256 of the run's evidence file, byte for byte.
+
+The evidence file (`accord.evidence.v1`, `jobs/sealed-table/src/evidence.rs`) holds what the attestation checks read, so they can run again offline:
+
+```json
+{ "schema": "accord.evidence.v1", "job": "sealed_table", "agreement": "…", "request_nonce": "…", "release": 8,
+  "model": "z-ai/glm-5.3-flash", "nonce": "<attestation nonce>", "fetched_at": 1797180760, "report_sha256": "…",
+  "report": "<NEAR AI's report, the exact text>", "collateral": { "<fmspc>:<ca>": { "tcb_info": "…", "…": "hex" } },
+  "nras": [ { "instance": 0, "signing_address": "0x…", "answer": [["JWT", "…"], {}], "jwk": { "kid": "…", "x5c": [] } } ],
+  "pq_pubkey": "<base64>" }
+```
+
+About `0.5` MB. After answering, the job posts it once to `https://useaccord.tech/app/api/evidence`:
+
+- The headers are `x-accord-evidence-sha256`, `x-accord-evidence-signer` (its ed25519 key) and `x-accord-evidence-signature` (ed25519 over `accord-evidence-v1:<sha256>`).
+- It never posts after `60 s` of run time, and at most `4` MiB.
+- Storing is best effort. A run whose upload failed still binds the hash, and its evidence reads `not checked`, never `ok`.
+
+A NRAS token is accepted inside the job only when its ES384 signature verifies under the key its `kid` names in `https://nras.attestation.nvidia.com/.well-known/jwks.json`, with `iss` NVIDIA's, `eat_nonce` the run's nonce and the run's time inside `nbf`/`iat` to `exp` (`300 s` skew).
 
 Secrets the project reads, both under the S1 condition, because OutLayer refuses the whole run when the caller fails any secret's condition: `NEARAI_API_KEY`, `PROTECTED_SEALED_SEED`. NEAR AI requests: `POST https://cloud-api.near.ai/v1/chat/completions` with `Authorization: Bearer`, `x-no-aliasing: true`, `Accept-Encoding: identity`, `stream: false`, `temperature: 0.2`, `max_tokens: 700`, `response_format: {type: "json_schema", …}`, a 32-byte random session salt in the system prompt; then `GET /v1/signature/{id}?signing_algo=ecdsa`; and once per run `GET /v1/attestation/report?model=…&provider=near&signing_algo=ecdsa&nonce=<hex64>` with `x-no-aliasing: true` (the gateway part and the model candidates both verified).
 
 ### 7.2 Payee
 
-Input `{"mode": "prove", "agreement", "version"}`; the job reads the version's domain and account and the agreement's authority from state. Output `{"mode": "prove", "agreement", "version", "domain", "url", "file_sha256", "account", "authority", "fetched_at", "block", "form": "simple | list", "demo_domain": false, "checks": {"file": "ok", "recipient_listed": "ok", "authority_matches": "ok"}, "signals": {"exists": true, "is_contract": false, "code_changed_30d": false, "age_days": 412 | null, "tx_30d": 40 | null, "prior_payments": 0, "reports": 0, "blocked": false, "canary": false}, "rating": "allow", "reasons": [], "sig"}`.
+Input `{"mode": "prove", "agreement", "version"}`; the job reads the version's domain and account and the agreement's authority from state. Output `{"mode": "prove", "agreement", "version", "domain", "url", "file_sha256", "account", "authority", "fetched_at", "block", "form": "simple | list", "demo_domain": false, "checks": {"file": "ok", "recipient_listed": "ok", "authority_matches": "ok"}, "signals": {"exists": true, "is_contract": false, "code_changed_30d": false, "age_days": 412 | null, "tx_30d": 40 | null, "prior_payments": 0, "reports": 0, "blocked": false, "canary": false}, "rating": "allow", "reasons": [], "sig"}`; release 8 adds `pq_pubkey_sha256` and `sig_pq` (section 7).
 
 ### 7.3 Observer
 
@@ -470,6 +496,10 @@ create table faucet_grants (day date not null, kind text not null check (kind in
                             granted_at timestamptz not null default now(), primary key (day, kind, subject));
                             -- one drip per account each UTC day; one 'ip' row per account funded from a client IP
                             -- (subject '<salted sha256>:<account>'), at most FAUCET_PER_IP_PER_DAY (default 10) a day
+create table evidence_files (sha256 text primary key check (sha256 ~ '^[0-9a-f]{64}$'), bytes bytea not null,
+                             agreement text not null, request_nonce text not null, signer text not null,
+                             size integer not null, created_at timestamptz not null default now());
+                            -- release 8 Sealed Table evidence files (section 7.1), kept byte for byte, never overwritten
 ```
 
 The receipt log's tables (`receipt_log`, `receipt_checkpoints`) and the triggers that make `org_audit` append-only and `agent_actions` and processed `inbox_messages` write-once are in section 15a. The store creates the schema under an advisory lock, so services starting together on a fresh database do not collide.
@@ -684,6 +714,8 @@ Pages: `/` (deal rooms), `/agreements/new`, `/agreements/[id]` (deal room: the f
 | `/api/agreements` | GET | summaries | From the factory view; 15 s cache; `source` and `block` in every response |
 | `/api/agreements/[id]` | GET | `AgreementView` and items | Same |
 | `/api/agreements/[id]/events` | GET | events after a cursor | Method per check 0.8 |
+| `/api/evidence` | POST | `{ sha256, stored: "new" \| "existing" }` | A Sealed Table run's evidence file (section 7.1), body = the exact bytes. Checked in order: `413` over `4` MiB; `400` `x-accord-evidence-sha256` missing or not the body's; `401` the ed25519 signature by `x-accord-evidence-signer` over `accord-evidence-v1:<sha256>` does not verify; `403` the signer is not a release 8+ (or current) Sealed Table key of the app's factories (read once, cached `10` minutes, re-read at most once a minute for an unknown key); `503` RPC busy; `422` not an `accord.evidence.v1` Sealed Table file, or the report does not hash to `report_sha256`; `201` new, `200` already kept. Never overwrites (`evidence_files`, section 9) |
+| `/api/evidence/[sha256]` | GET | the exact bytes | `400` not 64 lowercase hex, `404` not kept, `500` the kept bytes no longer hash to the name (not served). `cache-control: public, max-age=31536000, immutable`. CORS: any origin, GET only, no credentials |
 | `/api/verify/[id]` | GET | `VerifyReport` | `?nonce=<64 hex>` from the client; relays NEAR AI's report when a key is needed; the client verifies. CORS: any origin, GET only, no credentials |
 | `/api/check` | GET | `PaymentCheck` (section 11) | `?agreement=&item=&amount=&recipient=[&block=]`: would the agreement's contract pay this payment or refuse it, and why; a read-only simulation of `act`'s gates from chain state at one block (the latest final, or `block`; a garbage-collected block is read from `NEAR_ARCHIVAL_RPC_URL`, else testnet's public archival RPC), no transaction. `amount`: digits only = token base units, with a decimal point = whole tokens (at most the token's decimals); `amount` and `recipient` default to the approved ones (`defaulted` names them). Without `item`: `CheckForm` (items, approved amounts, active recipient, token). 400 bad input (before any RPC call), 404 not an agreement of a known factory, 410 block unavailable, 422 code not known to the check, 429 past 30 a minute per IP (300 in all), 503 RPC busy. CORS: any origin, GET only, no credentials. The page is `/check` |
 | `/api/inbox` | POST | `{ id }` | `{ sender, subject, body }`; 10 an hour per visitor and `TRY_MAX_MESSAGES_PER_HOUR` in all; no key, no contract call |
