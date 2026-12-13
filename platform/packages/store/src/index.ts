@@ -14,7 +14,7 @@ import { ALERT_SCHEMA, alertStore, type AlertTables } from "./alerts.js";
 import { TENDER_AGENT_SCHEMA, tenderAgentStore, type TenderAgentTables } from "./tenderagents.js";
 import { TENDER_TIMELOCK_SCHEMA, tenderTimelockStore, type TenderTimelockTables } from "./tendertimelocks.js";
 import { TENDER_WORK_SCHEMA, tenderWorkStore, type TenderWorkTables } from "./tenderwork.js";
-import { RECEIPT_LOG_SCHEMA, receiptKeyFromEnv, receiptLogStore, type ReceiptLogTables } from "./receiptlog.js";
+import { RECEIPT_LOG_SCHEMA, receiptLogStore, type ReceiptLogTables } from "./receiptlog.js";
 import { sha256Hex } from "@accord/sdk";
 
 export * from "./orgs.js";
@@ -480,7 +480,6 @@ export async function faucetGrantsOn(day = faucetDay()): Promise<number | null> 
 
 /** The append-only, hash-chained receipt log and its on-chain checkpoints (./receiptlog.ts). */
 export const receipts = receiptLogStore({ db, read: () => readFile(), mutate: (f) => mutate((d) => f(d)) });
-receiptKeyFromEnv();
 
 /** Organisations, members, roles, invitations and the audit log (./orgs.ts), on the same backend as the rest. */
 export const org = orgs({ db, read: () => readFile(), mutate: (f) => mutate((d) => f(d)), receipts });

@@ -1253,8 +1253,8 @@ Not fixed and stated: the relayer and the agent service each keep their own nonc
   path around claims 1 and 5. A plain hash of a low-entropy private input can be brute-forced, so MCP records hash
   only the agent's payment inputs (public once `act` runs), never a mandate or a sealed bid price.
 - **Sealing never fails the action.** A record is sealed after the row it describes is committed; if sealing fails
-  the failure is logged and the caller gets its normal result. `ACCORD_RECEIPT_KEY` is read once when the store
-  loads: a malformed key is reported then and entries are chained unsigned.
+  the failure is logged and the caller gets its normal result. `ACCORD_RECEIPT_KEY` is read once, on first use
+  (after a service has loaded its `.env`): a malformed key is reported then and entries are chained unsigned.
 - **The relayer's rules are one table.** `RELAY_RULES` (app `server/delegate.ts`) is what `rejectDelegate` enforces
   and what `service:relayer#policy` seals, so a change to what the relayer carries changes the sealed record.
 - **Limits.** The log proves that what was sealed has not changed since it was checkpointed. It does not prove a

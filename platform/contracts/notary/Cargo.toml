@@ -1,6 +1,6 @@
 [package]
 name = "accord-notary"
-description = "The receipt log's anchor: any account records the newest head of its own hash-chained logs, and every checkpoint is an event"
+description = "The receipt log's anchor: any account records every head it checkpoints of its own hash-chained logs, and every checkpoint is an event"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

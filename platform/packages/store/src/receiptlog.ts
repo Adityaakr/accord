@@ -73,8 +73,8 @@ function checkpointRow(r: Record<string, unknown>): LogCheckpoint {
 
 /**
  * The sealer's key from ACCORD_RECEIPT_KEY (`ed25519:…`); without it entries are chained but unsigned. The process's
- * own key is read once, when the store loads: a malformed one is reported then and entries go unsigned, so sealing
- * never fails an action over it.
+ * own key is read once, on first use (after a service has loaded its `.env`): a malformed one is reported then and
+ * entries go unsigned, so sealing never fails an action over it.
  */
 let envKey: ReceiptKey | null | undefined;
 export function receiptKeyFromEnv(env: Record<string, string | undefined> = process.env): ReceiptKey | null {

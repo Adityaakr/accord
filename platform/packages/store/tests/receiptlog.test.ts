@@ -85,6 +85,25 @@ describe("receipt log (file store)", () => {
   });
 });
 
+describe("a receipt key loaded after the store is imported", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "accord-receipts-late-"));
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+    delete process.env.ACCORD_RECEIPT_KEY;
+  });
+
+  it("signs with the key a service loads from its .env after importing the store", async () => {
+    delete process.env.DATABASE_URL;
+    delete process.env.ACCORD_RECEIPT_KEY;
+    process.env.ACCORD_STORE_FILE = path.join(dir, "store.json");
+    vi.resetModules();
+    const s = await import("../src/index.js");
+    process.env.ACCORD_RECEIPT_KEY = key;
+    const e = await s.receipts.append({ schema: "accord.action.v1", kind: "t", ref: "late", data: 1, actor: { service: "agent" }, at: "x" });
+    expect(e.sig?.public_key).toBe(KeyPair.fromString(key as never).getPublicKey().toString());
+  });
+});
+
 describe("a receipt that cannot be sealed (file store)", () => {
   let s: typeof import("../src/index.js");
   const dir = mkdtempSync(path.join(tmpdir(), "accord-receipts-fail-"));
@@ -103,11 +122,14 @@ describe("a receipt that cannot be sealed (file store)", () => {
     delete process.env.ACCORD_RECEIPT_KEY;
   });
 
-  it("reports a malformed ACCORD_RECEIPT_KEY once at start-up and still chains entries, unsigned", async () => {
-    expect(errors.mock.calls.filter((c) => String(c[0]).includes("ACCORD_RECEIPT_KEY"))).toHaveLength(1);
-    const e = await s.receipts.append({ schema: "accord.action.v1", kind: "t", ref: "r", data: 1, actor: { service: "t" }, at: "x" });
-    expect(e.sig).toBeNull();
-    expect(errors.mock.calls.filter((c) => String(c[0]).includes("ACCORD_RECEIPT_KEY"))).toHaveLength(1);
+  it("reports a malformed ACCORD_RECEIPT_KEY once, on first use, and still chains entries, unsigned", async () => {
+    const reports = () => errors.mock.calls.filter((c) => String(c[0]).includes("ACCORD_RECEIPT_KEY")).length;
+    expect(reports()).toBe(0);
+    const rec = { schema: "accord.action.v1" as const, kind: "t", ref: "r", data: 1, actor: { service: "t" }, at: "x" };
+    expect((await s.receipts.append(rec)).sig).toBeNull();
+    expect(reports()).toBe(1);
+    expect((await s.receipts.append(rec)).sig).toBeNull();
+    expect(reports()).toBe(1);
   });
 
   it("keeps the committed action's normal result when the append fails", async () => {
@@ -126,7 +148,7 @@ describe("a receipt that cannot be sealed (file store)", () => {
       await s.org.setRole(o.id, "bob.testnet", "approver", "alice.testnet");
       expect((await s.org.membership("bob.testnet"))?.member.role).toBe("approver");
       expect(append).toHaveBeenCalled();
-      expect(await s.receipts.list()).toHaveLength(1);
+      expect(await s.receipts.list()).toHaveLength(2);
     } finally {
       append.mockRestore();
     }
