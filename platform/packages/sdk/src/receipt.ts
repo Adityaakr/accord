@@ -150,6 +150,21 @@ export const RECEIPT_EVENTS: Record<string, Spec> = {
   period_resolved: action("period", (d) => `period/${v(d.period)}`),
 };
 
+/** The delegate action a relayed transaction carries (its sender is the actor), or undefined. */
+export function delegateOf(actions: unknown[]): { sender_id?: string; public_key?: string } | undefined {
+  return actions.map((a) => (a as { Delegate?: { delegate_action?: { sender_id?: string; public_key?: string } } } | null)?.Delegate?.delegate_action).find(Boolean);
+}
+
+/** A key revoked by the refusal limit or a canary: the refusal logged before it in the same outcome. */
+export function causeFor(event: string, d: Record<string, unknown>, logsBefore: string[]): Record<string, unknown> | null {
+  if (event !== "agent_key_revoked" || d.reason === "buyer" || d.reason === "replaced") return null;
+  const refusal = logsBefore.map(parseAccordLog).reverse().find((x) => x?.event === "act_refused");
+  return refusal ? { event: "act_refused", seq: refusal.data.seq, code: refusal.data.code, reason: d.reason } : null;
+}
+
+/** The network an agreement's account belongs to, as far as its name says: `.testnet` accounts are testnet's. */
+const namesTestnet = (account: string) => account.endsWith(".testnet");
+
 export function specFor(event: string): Spec {
   return RECEIPT_EVENTS[event] ?? action("event", () => event);
 }
@@ -200,7 +215,7 @@ export type ReceiptDomain = (typeof RECEIPT_DOMAINS)[number];
 export interface DomainResult { name: ReceiptDomain; status: ReceiptStatus; detail: string }
 
 export interface ReceiptVerdict {
-  /** binding and inclusion pass, and signature, attestation and enclave do not fail; witnesses and anchor do not gate it. */
+  /** binding, inclusion and witnesses pass, and signature, attestation and enclave do not fail; anchor does not gate it. */
   ok: boolean;
   binding_hash: string;
   record: { event: string; ref: string; agreement: string; tx_hash: string; block_height: number | null };
@@ -214,6 +229,11 @@ export interface VerifyReceiptOptions {
   /** Producer-set hashes you trust (`producers_hash` as printed); a head approved by one of these sets is trusted. */
   trustProducers?: string[];
 }
+
+/** Most outcomes from a transaction to its event that a receipt may carry (the builder follows at most `64` receipts). */
+export const MAX_RECEIPT_PATH = 65;
+/** Most receipts checked from one file. */
+export const MAX_RECEIPTS_PER_FILE = 1000;
 
 const JOB_NAMES: Record<JobName, string> = { sealed_table: "Sealed Table", payee: "Payee", observer: "observer" };
 const short = (s: string, n = 8) => (s.length > n + 2 ? `${s.slice(0, n)}…` : s);
@@ -296,16 +316,21 @@ function checkReceipt(r: AccordReceipt, opts: VerifyReceiptOptions): ReceiptVerd
         if (!path[i - 1]!.outcome_proof.outcome.receipt_ids.includes(path[i]!.outcome_proof.id)) problems.push(`outcome ${i + 1} is not a receipt of outcome ${i}`);
       }
       const hdr = path[path.length - 1]!.block_header_lite;
+      if (jcs(causeFor(rec.event, rec.data, last.outcome.logs.slice(0, rec.chain.log_index))) !== jcs(rec.cause)) problems.push("cause is not what the outcome logged before the event");
       if (rec.chain.block_hash !== last.block_hash || rec.chain.block_height !== Number(hdr.inner_lite.height) || rec.chain.timestamp_ns !== String(hdr.inner_lite.timestamp_nanosec)) problems.push("the record's block is not the proof's");
     }
     const t = r.evidence.transaction;
-    const relayed = rec.actor.relayed_by !== null;
-    if ((relayed ? rec.actor.relayed_by : rec.actor.account) !== t.signer_id) problems.push("the actor is not the transaction's signer");
+    const sender = delegateOf(Array.isArray(t.actions) ? t.actions : [])?.sender_id;
+    if (sender) {
+      if (rec.actor.relayed_by !== t.signer_id || rec.actor.account !== sender || path[1]?.outcome_proof.outcome.executor_id !== sender) problems.push("the actor is not the delegate action's sender whose receipt the path proves");
+    } else if (rec.actor.relayed_by !== null || rec.actor.account !== t.signer_id) problems.push("the actor is not the transaction's signer");
+    if ((rec.network === "testnet") !== namesTestnet(rec.agreement)) problems.push(`${rec.agreement} is not a ${rec.network} account`);
     if (rec.job) {
       if (!r.evidence.job_output || sha256Hex(r.evidence.job_output) !== rec.job.output_sha256) problems.push("the job output is not the one the record names");
       if (spec.job !== rec.job.name) problems.push(`a ${rec.job.name} output does not belong to ${rec.event}`);
     } else if (r.evidence.job_output) problems.push("a job output is attached that the record does not name");
-    if (rec.release && r.evidence.release && (r.evidence.release.factory !== rec.release.factory || r.evidence.release.version !== rec.release.version)) problems.push("the attached release is not the record's");
+    const rel = r.evidence.release;
+    if (jcs(rec.release) !== jcs(rel ? { factory: rel.factory, version: rel.version } : null)) problems.push("the attached release is not the record's");
     add("binding", problems.length ? "fail" : "pass", problems.length ? problems.join(" · ")
       : `${r.binding_hash.slice(0, 19)}… = sha256(JCS(record)) · ${rec.event} at log ${rec.chain.log_index} of receipt ${short(rec.chain.receipt_id)} · transaction ${short(rec.chain.tx_hash)} from ${t.signer_id}`);
   }
@@ -314,10 +339,12 @@ function checkReceipt(r: AccordReceipt, opts: VerifyReceiptOptions): ReceiptVerd
   const head = r.inclusion.head;
   let headHash = "";
   try { headHash = b58(blockHash(head)); } catch { headHash = ""; }
-  const proofs = path.map((p) => checkOutcomeProof(p, head));
+  const tooLong = path.length > MAX_RECEIPT_PATH;
+  const proofs = tooLong ? [] : path.map((p) => checkOutcomeProof(p, head));
   const bad = proofs.findIndex((p) => !p.ok);
-  const included = path.length > 0 && bad < 0 && !!headHash;
+  const included = path.length > 0 && !tooLong && bad < 0 && !!headHash;
   if (path.length === 0) add("inclusion", "absent", "no light-client proofs in the receipt");
+  else if (tooLong) add("inclusion", "fail", `${path.length} outcomes in the path, more than ${MAX_RECEIPT_PATH}`);
   else add("inclusion", included ? "pass" : "fail", included
     ? `${path.length} outcome${path.length === 1 ? "" : "s"} (transaction to event) proven under head ${short(headHash)} at height ${head.inner_lite.height}`
     : !headHash ? "the head's light header does not hash" : `outcome ${bad + 1}: ${(proofs[bad] as { why: string }).why}`);
@@ -410,7 +437,7 @@ function checkReceipt(r: AccordReceipt, opts: VerifyReceiptOptions): ReceiptVerd
   const status = (n: ReceiptDomain) => out.find((d) => d.name === n)!.status;
   const ordered = RECEIPT_DOMAINS.map((n) => out.find((d) => d.name === n)!);
   return {
-    ok: status("binding") === "pass" && status("inclusion") === "pass" && status("signature") !== "fail" && status("attestation") !== "fail" && status("enclave") !== "fail",
+    ok: status("binding") === "pass" && status("inclusion") === "pass" && status("witnesses") === "pass" && status("signature") !== "fail" && status("attestation") !== "fail" && status("enclave") !== "fail",
     binding_hash: r.binding_hash,
     record: { event: rec.event, ref: rec.ref, agreement: rec.agreement, tx_hash: rec.chain?.tx_hash ?? "", block_height: rec.chain?.block_height ?? null },
     head: headHash ? { height: Number(head.inner_lite.height), hash: headHash, producers_hash: pHash } : null,
@@ -428,10 +455,11 @@ export function receiptFile(receipts: AccordReceipt[]): AccordReceipt | ReceiptB
 
 /** A file holds one receipt or a bundle (`accord.receipts.v1`, or a JSON array of receipts). */
 export function receiptsIn(file: unknown): AccordReceipt[] {
-  if (Array.isArray(file)) return file as AccordReceipt[];
   const f = file as { schema?: unknown; receipts?: unknown };
-  if (f && f.schema === "accord.receipts.v1" && Array.isArray(f.receipts)) return f.receipts as AccordReceipt[];
-  return [file as AccordReceipt];
+  const list = Array.isArray(file) ? (file as AccordReceipt[])
+    : f && f.schema === RECEIPTS_BUNDLE_SCHEMA && Array.isArray(f.receipts) ? (f.receipts as AccordReceipt[]) : [file as AccordReceipt];
+  if (list.length > MAX_RECEIPTS_PER_FILE) throw new Error(`${list.length} receipts in one file, more than ${MAX_RECEIPTS_PER_FILE}`);
+  return list;
 }
 
 /** One line per domain, the way the CLI prints a verdict. */

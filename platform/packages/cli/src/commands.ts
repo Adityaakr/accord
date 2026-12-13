@@ -3,7 +3,7 @@
 
 import { FUNDING_SOURCES, NotAnAgreementError, fundingQuotes, guardedPay, isFundingSource, type FundingQuote, type FundingSource, pluralCount, sha256Hex, type AgreementClient, type CreateArgs, type Kind, type Mandate, type Params,
   type PreflightResult, type TxResult, type VerifyReport, formatVerdict, receiptFile, receiptsIn, verifyReceipt,
-  type AccordReceipt, type ReceiptBuilder, type ReceiptVerdict } from "@accord/sdk";
+  type ReceiptBuilder } from "@accord/sdk";
 import { tender } from "./tender.js";
 import { flagBool, flagInt, flagString, flagStrings, requireFlag, toInt, type ParsedArgs } from "./args.js";
 import { DEFAULT_ALLOWANCE, parseAmount, parseNear } from "./amount.js";
@@ -544,11 +544,6 @@ const recycle: Handler = async (ctx) => {
   return tx.ok ? 0 : 1;
 };
 
-/** A verdict for anything in a receipt file (verifyReceipt never throws: a malformed receipt fails binding). */
-export function verdictFor(r: AccordReceipt, o: { trustHeads?: string[]; trustProducers?: string[] }): ReceiptVerdict {
-  return verifyReceipt(r, o);
-}
-
 /** `receipt build`: receipts from public chain data (archival RPC). `receipt verify`: checks a file with no network. */
 const receipt: Handler = async (ctx) => {
   const sub = pos(ctx, 0, "build|verify");
@@ -564,7 +559,7 @@ const receipt: Handler = async (ctx) => {
     const list = receiptsIn(parsed);
     if (!list.length) throw new Error(`${file} holds no receipts`);
     const opts = { trustHeads: flagStrings(ctx.args, "trust-head"), trustProducers: flagStrings(ctx.args, "trust-producers") };
-    const verdicts = list.map((r) => verdictFor(r, opts));
+    const verdicts = list.map((r) => verifyReceipt(r, opts));
     const ok = verdicts.every((v) => v.ok);
     const lines = verdicts.flatMap((v, i) => (i > 0 ? ["", ...formatVerdict(v)] : formatVerdict(v)));
     if (verdicts.length > 1) lines.push("", `receipts: ${verdicts.filter((v) => v.ok).length} of ${verdicts.length} ok`);

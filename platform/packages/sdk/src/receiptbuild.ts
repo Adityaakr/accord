@@ -7,7 +7,7 @@ import { rpcEndpoints, rpcRequest, RotatingRpcProvider, type RotatingRpcOptions 
 import { jcsSha256, sha256Hex } from "./hash.js";
 import { checkApprovals, b58, blockHash, type BlockProducer, type LightClientBlock, type LightClientProof, type OutcomeWithId } from "./nearproof.js";
 import {
-  RECEIPT_SCHEMA, changeFor, parseAccordLog, specFor, type AccordReceipt, type JobName, type ReceiptRecord, type TxView,
+  MAX_RECEIPT_PATH, RECEIPT_SCHEMA, causeFor, changeFor, delegateOf, parseAccordLog, specFor, type AccordReceipt, type JobName, type ReceiptRecord, type TxView,
 } from "./receipt.js";
 import { utf8 } from "./bytes.js";
 import type { Network, Release, StoredObservation, RecipientVersion } from "./types.js";
@@ -88,13 +88,17 @@ export class ReceiptBuilder {
     }).then((r) => JSON.parse(utf8(Uint8Array.from(r.result))) as T);
   }
 
+  private headIsCached(): boolean {
+    return !!this.head && Date.now() - this.headAt <= 300_000;
+  }
+
   /**
    * A final head with approvals that verify against its epoch's producers. Kept for `5` minutes, so one builder can
-   * serve a long-running caller: a transaction newer than the head is proven under a fresh one (proofs need the head
-   * to be later than the transaction's block).
+   * serve a long-running caller; `forTransaction` proves under a fresh one when the kept head is not after the
+   * transaction's blocks (proofs need the head to be later).
    */
   private finalHead() {
-    if (this.head && Date.now() - this.headAt > 300_000) this.head = undefined;
+    if (this.head && !this.headIsCached()) this.head = undefined;
     this.headAt = this.head ? this.headAt : Date.now();
     this.head ??= (async () => {
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -138,8 +142,19 @@ export class ReceiptBuilder {
     const tx = await this.txStatus(txHash, o.sender ?? agreement);
     const events = ReceiptBuilder.events(tx, agreement).filter((e) => !o.only || (e.receiptId === o.only.receiptId && e.logIndex === o.only.logIndex));
     if (!events.length) return [];
-    const { head, hash, producers } = await this.finalHead();
     const context = await this.context(agreement);
+    const cached = this.headIsCached();
+    try {
+      return await this.proveEvents(tx, events, context);
+    } catch (e) {
+      if (!cached) throw e;
+      this.head = undefined;
+      return await this.proveEvents(tx, events, context);
+    }
+  }
+
+  private async proveEvents(tx: RawTxStatus, events: EventRef[], context: Awaited<ReturnType<ReceiptBuilder["context"]>>): Promise<AccordReceipt[]> {
+    const { head, hash, producers } = await this.finalHead();
     const proofs = new Map<string, Promise<LightClientProof>>();
     const prove = (id: string, outcome: OutcomeWithId): Promise<LightClientProof> => {
       let p = proofs.get(id);
@@ -220,12 +235,9 @@ export class ReceiptBuilder {
     const agreement = outcome.outcome.executor_id;
     const spec = specFor(ev.event);
     const t = tx.transaction;
-    const delegate = (t.actions as Record<string, unknown>[]).map((a) => (a as { Delegate?: { delegate_action?: { sender_id?: string; public_key?: string } } }).Delegate).find(Boolean);
+    const delegate = delegateOf(t.actions);
     const job = await this.jobOutput(ev.event, ev.data, ctx).catch(() => null);
     const hdr = path[path.length - 1]!.block_header_lite;
-    // a key revoked by the refusal limit or a canary: the refusal logged before it in the same receipt
-    const refusal = ev.event === "agent_key_revoked" && ev.data.reason !== "buyer" && ev.data.reason !== "replaced"
-      ? outcome.outcome.logs.slice(0, e.logIndex).map(parseAccordLog).reverse().find((x) => x?.event === "act_refused") : undefined;
     const record: ReceiptRecord = {
       schema: spec.schema,
       kind: spec.kind,
@@ -235,10 +247,10 @@ export class ReceiptBuilder {
       agreement,
       data: ev.data,
       change: changeFor(ev.event, ev.data, agreement),
-      actor: delegate?.delegate_action?.sender_id
-        ? { account: delegate.delegate_action.sender_id, public_key: delegate.delegate_action.public_key ?? null, relayed_by: t.signer_id }
+      actor: delegate?.sender_id
+        ? { account: delegate.sender_id, public_key: delegate.public_key ?? null, relayed_by: t.signer_id }
         : { account: t.signer_id, public_key: t.public_key ?? null, relayed_by: null },
-      cause: refusal ? { event: "act_refused", seq: refusal.data.seq, code: refusal.data.code, reason: ev.data.reason } : null,
+      cause: causeFor(ev.event, ev.data, outcome.outcome.logs.slice(0, e.logIndex)),
       chain: {
         tx_hash: t.hash, receipt_id: e.receiptId, log_index: e.logIndex, block_hash: path[path.length - 1]!.outcome_proof.block_hash,
         block_height: Number(hdr.inner_lite.height), timestamp_ns: String(hdr.inner_lite.timestamp_nanosec),
@@ -274,7 +286,7 @@ export function pathTo(tx: RawTxStatus, receiptId: string): OutcomeWithId[] {
   const chain: OutcomeWithId[] = [];
   for (let id: string | undefined = receiptId; id && id !== tx.transaction_outcome.id; id = parent.get(id)) {
     const o = byId.get(id);
-    if (!o || chain.length > 64) throw new Error(`receipt ${receiptId} is not reached from transaction ${tx.transaction.hash}`);
+    if (!o || chain.length >= MAX_RECEIPT_PATH - 1) throw new Error(`receipt ${receiptId} is not reached from transaction ${tx.transaction.hash}`);
     chain.unshift(o);
   }
   return [tx.transaction_outcome, ...chain];

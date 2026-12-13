@@ -1,9 +1,12 @@
 // accord.receipt.v1 against recorded testnet transactions (a6's negotiation, refusal and revoke on release 3; a13's
 // buyer revoke on release 4): built from replayed RPC answers, then checked with no network at all. Every tamper case
 // changes one thing a forger would change and must fail the domain that covers it.
+import { sha256 } from "@noble/hashes/sha2";
+import { baseEncode } from "near-api-js";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
-  RECEIPT_DOMAINS, jcsSha256, pathTo, receiptFile, receiptsIn, sha256Hex, verifyReceipt, type AccordReceipt, type ReceiptVerdict,
+  RECEIPT_DOMAINS, ReceiptBuilder, b58, blockHash, jcs, jcsSha256, outcomeHash, pathTo, receiptFile, receiptsIn, sha256Hex, verifyReceipt,
+  type AccordReceipt, type LightClientProof, type OutcomeWithId, type ReceiptRecord, type ReceiptVerdict,
 } from "../src/index.js";
 import { fixture, receiptsOf } from "./receiptfixtures.js";
 
@@ -119,13 +122,39 @@ describe("tampering fails the domain that covers it", () => {
     expect(v.ok).toBe(false);
   });
 
-  it("a forged approval fails witnesses, which does not gate ok", () => {
+  it("a forged approval fails witnesses, and the receipt is not ok", () => {
     const r = clone(a13[0]!);
     const i = r.inclusion.head.approvals_after_next.findIndex(Boolean);
     r.inclusion.head.approvals_after_next[i] = r.inclusion.head.approvals_after_next.find((a, j) => a && j !== i)!;
     const v = verifyReceipt(r);
     expect(status(v).witnesses).toBe("fail");
-    expect(v.ok).toBe(true);
+    expect(v.ok).toBe(false);
+  });
+
+  it("a record whose actor, cause, release or network the evidence does not give fails binding, even rebound", () => {
+    const cases: [string, (r: AccordReceipt) => void, RegExp][] = [
+      ["relayed actor", (r) => { r.record.actor = { account: "someone.testnet", public_key: null, relayed_by: r.record.actor.account }; }, /actor is not the transaction's signer/],
+      ["cause", (r) => { r.record.cause = { event: "act_refused", seq: 1, code: "ERR_PAYEE_MISMATCH", reason: "buyer" }; }, /cause is not what the outcome logged/],
+      ["release", (r) => { r.evidence.release = null; }, /attached release is not the record's/],
+      ["network", (r) => { r.record.network = "mainnet"; }, /is not a mainnet account/],
+    ];
+    for (const [name, change, why] of cases) {
+      const r = clone(a13[0]!);
+      change(r);
+      const v = verifyReceipt(rebind(r));
+      expect(status(v).binding, name).toBe("fail");
+      expect(detail(v, "binding"), name).toMatch(why);
+      expect(v.ok, name).toBe(false);
+    }
+  });
+
+  it("a relayed actor must be the delegate action's sender, proven by the path", () => {
+    const r = clone(a13[0]!);
+    const signer = r.evidence.transaction.signer_id;
+    r.evidence.transaction.actions = [{ Delegate: { delegate_action: { sender_id: "someone.testnet", public_key: "ed25519:11111111111111111111111111111111" } } }];
+    r.record.actor = { account: "someone.testnet", public_key: null, relayed_by: signer };
+    const v = verifyReceipt(rebind(r));
+    expect(detail(v, "binding")).toMatch(/not the delegate action's sender whose receipt the path proves/);
   });
 
   it("an altered job output, rebound, fails signature and enclave", () => {
@@ -170,5 +199,116 @@ describe("tampering fails the domain that covers it", () => {
     const v = verifyReceipt({ schema: "cool.receipt.v2" } as never);
     expect(v.ok).toBe(false);
     expect(status(v).binding).toBe("fail");
+  });
+});
+
+describe("a fabricated head is not ok unless you pin it", () => {
+  const h = (n: number) => baseEncode(new Uint8Array(32).fill(n));
+  const cat = (a: Uint8Array, b: Uint8Array) => new Uint8Array([...a, ...b]);
+  /**
+   * A payment_sent that never happened: a transaction outcome and the agreement's outcome in one made-up block whose
+   * outcome root covers both, under a made-up head whose block Merkle root is that block's own hash.
+   */
+  function forged(producers: AccordReceipt["witnesses"]["producers"] = [], approvals: (string | null)[] = []): AccordReceipt {
+    const agreement = "a13.accord-v2.testnet", signer = "mallory.testnet", tx = h(1), rid = h(2);
+    const log = `EVENT_JSON:${JSON.stringify({ standard: "accord", version: "1.0.0", event: "payment_sent", data: [{ payment_id: 9, item: 1, amount: "1000000", recipient: signer }] })}`;
+    const txOut: OutcomeWithId = { id: tx, block_hash: "", proof: [], outcome: { logs: [], receipt_ids: [rid], gas_burnt: 0, tokens_burnt: "0", executor_id: signer, status: { SuccessReceiptId: rid } } };
+    const evOut: OutcomeWithId = { id: rid, block_hash: "", proof: [], outcome: { logs: [log], receipt_ids: [], gas_burnt: 0, tokens_burnt: "0", executor_id: agreement, status: { SuccessValue: "" } } };
+    const leafA = sha256(outcomeHash(txOut)), leafB = sha256(outcomeHash(evOut));
+    const lite = (height: number, outcome_root: string, block_merkle_root: string) => ({
+      height, epoch_id: h(3), next_epoch_id: h(4), prev_state_root: h(5), outcome_root, timestamp_nanosec: "1786000000000000000", next_bp_hash: h(6), block_merkle_root,
+    });
+    const header = { prev_block_hash: h(7), inner_rest_hash: h(8), inner_lite: lite(100, b58(sha256(cat(leafA, leafB))), h(9)) };
+    const block = b58(blockHash(header));
+    txOut.block_hash = block;
+    evOut.block_hash = block;
+    const path: LightClientProof[] = [
+      { outcome_proof: txOut, outcome_root_proof: [{ hash: b58(leafB), direction: "Right" }], block_header_lite: header, block_proof: [] },
+      { outcome_proof: evOut, outcome_root_proof: [{ hash: b58(leafA), direction: "Left" }], block_header_lite: header, block_proof: [] },
+    ];
+    const data = { payment_id: 9, item: 1, amount: "1000000", recipient: signer };
+    const record: ReceiptRecord = {
+      schema: "accord.action.v1", kind: "payment", event: "payment_sent", ref: `${agreement}#payment/9`, network: "testnet", agreement, data,
+      change: null, actor: { account: signer, public_key: null, relayed_by: null }, cause: null,
+      chain: { tx_hash: tx, receipt_id: rid, log_index: 0, block_hash: block, block_height: 100, timestamp_ns: "1786000000000000000" },
+      release: null, job: null,
+    };
+    return {
+      schema: "accord.receipt.v1", record, binding_hash: `sha256:${jcsSha256(record)}`,
+      evidence: { log, transaction: { hash: tx, signer_id: signer, public_key: `ed25519:${h(14)}`, nonce: 1, receiver_id: agreement, actions: [], signature: "ed25519:1" }, job_output: null, release: null },
+      inclusion: { head: { prev_block_hash: h(10), inner_rest_hash: h(11), inner_lite: lite(110, h(12), block), next_block_inner_hash: h(13), approvals_after_next: approvals }, path },
+      witnesses: { epoch_id: h(3), producers },
+      attestation: null,
+      built: { at: "2026-12-13T00:00:00.000Z", by: "test", rpc: [] },
+    };
+  }
+
+  it("a producer-less head: binding and inclusion pass, witnesses absent, not ok", () => {
+    const v = verifyReceipt(forged());
+    expect(status(v)).toMatchObject({ binding: "pass", inclusion: "pass", witnesses: "absent", signature: "absent", enclave: "absent", attestation: "absent" });
+    expect(v.ok).toBe(false);
+  });
+
+  it("made-up producers whose approvals do not verify fail witnesses, not ok", () => {
+    const v = verifyReceipt(forged([{ account_id: "p.testnet", public_key: `ed25519:${h(15)}`, stake: "1000" }], [`ed25519:${baseEncode(new Uint8Array(64).fill(1))}`]));
+    expect(status(v)).toMatchObject({ binding: "pass", inclusion: "pass", witnesses: "fail" });
+    expect(v.ok).toBe(false);
+  });
+
+  it("pinning the head makes it ok, and a pin of another head does not", () => {
+    const r = forged();
+    const head = verifyReceipt(r).head!.hash;
+    expect(verifyReceipt(r, { trustHeads: [head] }).ok).toBe(true);
+    expect(verifyReceipt(r, { trustHeads: [h(20)] }).ok).toBe(false);
+  });
+});
+
+describe("limits on what one file makes the verifier do", () => {
+  it("more block producers than the cap fail witnesses", () => {
+    const r = clone(a13[0]!);
+    r.witnesses.producers = Array.from({ length: 129 }, () => r.witnesses.producers[0]!);
+    r.inclusion.head.approvals_after_next = Array.from({ length: 129 }, () => r.inclusion.head.approvals_after_next.find(Boolean)!);
+    const v = verifyReceipt(r);
+    expect(status(v).witnesses).toBe("fail");
+    expect(detail(v, "witnesses")).toMatch(/129 block producers, more than 128/);
+    expect(v.ok).toBe(false);
+  });
+
+  it("a path longer than the cap fails inclusion, and a deeper Merkle path fails its proof", () => {
+    const long = clone(a13[0]!);
+    long.inclusion.path = Array.from({ length: 66 }, () => long.inclusion.path[0]!);
+    expect(detail(verifyReceipt(long), "inclusion")).toMatch(/66 outcomes in the path, more than 65/);
+    const deep = clone(a13[0]!);
+    deep.inclusion.path[0]!.block_proof = Array.from({ length: 65 }, () => deep.inclusion.path[0]!.block_proof[0]!);
+    expect(detail(verifyReceipt(deep), "inclusion")).toMatch(/deeper than 64/);
+  });
+
+  it("a file with more receipts than the cap is refused", () => {
+    expect(receiptsIn(Array.from({ length: 1000 }, () => a13[0]!))).toHaveLength(1000);
+    expect(() => receiptsIn({ schema: "accord.receipts.v1", receipts: Array.from({ length: 1001 }, () => a13[0]!) })).toThrow(/more than 1000/);
+  });
+});
+
+describe("the builder's kept head", () => {
+  it("a kept head that a proof call refuses is replaced once; a fresh one is not retried", async () => {
+    const f = fixture("a13-revoke");
+    let heads = 0, refuse = 0;
+    const call = async <T,>(method: string, params: object): Promise<T> => {
+      if (method === "next_light_client_block") heads++;
+      if (method === "EXPERIMENTAL_light_client_proof" && refuse > 0) { refuse--; throw new Error("the head is not after the outcome's block"); }
+      const key = jcs({ method, params });
+      if (!(key in f.calls)) throw new Error(`not recorded: ${key.slice(0, 160)}`);
+      return structuredClone(f.calls[key]) as T;
+    };
+    const b = new ReceiptBuilder({ network: "testnet", call, now: () => f.built_at });
+    await b.forTransaction(f.agreement, f.txs[0]!);
+    const first = heads;
+    refuse = 1;
+    const again = await b.forTransaction(f.agreement, f.txs[0]!);
+    expect(heads).toBeGreaterThan(first);
+    expect(verifyReceipt(again[0]!).ok).toBe(true);
+    refuse = 1;
+    const fresh = new ReceiptBuilder({ network: "testnet", call, now: () => f.built_at });
+    await expect(fresh.forTransaction(f.agreement, f.txs[0]!)).rejects.toThrow(/not after/);
   });
 });

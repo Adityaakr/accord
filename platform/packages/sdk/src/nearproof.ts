@@ -57,6 +57,11 @@ export interface LightClientBlock extends BlockHeaderLite {
 /** One block producer of an epoch, in the order its approvals are listed (`EXPERIMENTAL_validators_ordered`). */
 export interface BlockProducer { account_id: string; public_key: string; stake: string }
 
+/** Most block producers an epoch's approvals are checked against (NEAR epochs have about `100` at most; testnet `20`). */
+export const MAX_BLOCK_PRODUCERS = 128;
+/** Deepest Merkle path checked (a block Merkle path is about log2 of the height, under `40`). */
+export const MAX_MERKLE_DEPTH = 64;
+
 const enc = new TextEncoder();
 
 function cat(...parts: Uint8Array[]): Uint8Array {
@@ -153,6 +158,7 @@ export type ProofCheck = { ok: true; block: string; height: number; timestampNs:
  */
 export function checkOutcomeProof(p: LightClientProof, head: BlockHeaderLite): ProofCheck {
   try {
+    if ([p.outcome_proof.proof, p.outcome_root_proof, p.block_proof].some((x) => x.length > MAX_MERKLE_DEPTH)) return { ok: false, why: `a Merkle path is deeper than ${MAX_MERKLE_DEPTH}` };
     const shardRoot = merkleRoot(outcomeHash(p.outcome_proof), p.outcome_proof.proof);
     const blockOutcomeRoot = merkleRoot(sha256(shardRoot), p.outcome_root_proof);
     if (b58(blockOutcomeRoot) !== p.block_header_lite.inner_lite.outcome_root) return { ok: false, why: `outcome ${p.outcome_proof.id} does not lead to the block's outcome root` };
@@ -178,6 +184,7 @@ export function checkApprovals(head: LightClientBlock, producers: BlockProducer[
   const fail = (why: string): ApprovalCheck => ({ ok: false, signed: 0, producers: producers.length, invalid: 0, stakeSigned: 0n, stakeTotal: 0n, why });
   try {
     if (producers.length === 0) return fail("no block producers");
+    if (producers.length > MAX_BLOCK_PRODUCERS) return fail(`${producers.length} block producers, more than ${MAX_BLOCK_PRODUCERS}`);
     if (head.approvals_after_next.length !== producers.length) return fail(`${head.approvals_after_next.length} approvals for ${producers.length} producers`);
     const current = blockHash(head);
     const next = sha256(cat(hash32(head.next_block_inner_hash), current));
