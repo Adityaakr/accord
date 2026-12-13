@@ -1,0 +1,846 @@
+{
+  "schema": "accord.receipt.v1",
+  "record": {
+    "schema": "accord.change.v1",
+    "kind": "agent-permission",
+    "event": "agent_key_revoked",
+    "ref": "a13.accord-v2.testnet#agent-key",
+    "network": "testnet",
+    "agreement": "a13.accord-v2.testnet",
+    "data": {
+      "public_key": "ed25519:Gjzt1oem1U4Jk1hh2pxdqQSrZ4rJK55RBPgkPCDBxRhu",
+      "reason": "buyer"
+    },
+    "change": {
+      "before": {
+        "public_key": "ed25519:Gjzt1oem1U4Jk1hh2pxdqQSrZ4rJK55RBPgkPCDBxRhu"
+      },
+      "after": null
+    },
+    "actor": {
+      "account": "northwind-demo.testnet",
+      "public_key": "ed25519:GJ3i28pfFGQoY5KXdsh78ihDSq6RPWw9uvoEnHLRZXbV",
+      "relayed_by": null
+    },
+    "cause": null,
+    "chain": {
+      "tx_hash": "8b8FC1HeiHCTJcUaga87zWuNCg6LTgYGYDzRptdHh2H3",
+      "receipt_id": "8uSHFgfP7oh9AJ98yqwc2W5kBGdeaNMYoJbpfbjiXnom",
+      "log_index": 0,
+      "block_hash": "GFMzEoJ5gf67aLfi3WbXkhXhRj6N1B9gdL573nbauo4m",
+      "block_height": 276840945,
+      "timestamp_ns": "1794179670626651276"
+    },
+    "release": {
+      "factory": "accord-v2.testnet",
+      "version": 4
+    },
+    "job": null
+  },
+  "binding_hash": "sha256:dc99db8c0f7e3c736d60a1280b9a81bec3bc50d015188bc5ed595ff29a47b199",
+  "evidence": {
+    "log": "EVENT_JSON:{\"standard\":\"accord\",\"version\":\"1.0.0\",\"event\":\"agent_key_revoked\",\"data\":[{\"public_key\":\"ed25519:Gjzt1oem1U4Jk1hh2pxdqQSrZ4rJK55RBPgkPCDBxRhu\",\"reason\":\"buyer\"}]}",
+    "transaction": {
+      "hash": "8b8FC1HeiHCTJcUaga87zWuNCg6LTgYGYDzRptdHh2H3",
+      "signer_id": "northwind-demo.testnet",
+      "public_key": "ed25519:GJ3i28pfFGQoY5KXdsh78ihDSq6RPWw9uvoEnHLRZXbV",
+      "nonce": 275615137000065,
+      "receiver_id": "a13.accord-v2.testnet",
+      "actions": [
+        {
+          "FunctionCall": {
+            "args": "e30=",
+            "deposit": "0",
+            "gas": 30000000000000,
+            "method_name": "revoke_agent"
+          }
+        }
+      ],
+      "signature": "ed25519:45nM9XttnmbNB44J7wn9YUSLRqTVbg2D8LkqDB7d4d6TRAiMZjxEpuye3HdH3hzPP4HZvXg6n7Q3F55hBrv4XNyX",
+      "priority_fee": 0
+    },
+    "job_output": null,
+    "release": {
+      "version": 4,
+      "mode": "Global",
+      "code_hash": "ECgsrZwyoZvoHDjawYhRnFbxoWtt6Sx9iaPsEzqwTTGz",
+      "sealed_table": {
+        "project": "accord-v1.testnet/accord-sealed-table",
+        "wasm_hash": "7c832ce9bbea56effda01e9ddf9c413f0d8d2c8baed837e1a524c77529f0a2e1",
+        "signing_pubkey": "ed25519:GgC8gEhKzpQ2UV5bfaqMgVeLaJvmC7SJB3ZiqmWFmk7p",
+        "pubkey_task_id": 13987
+      },
+      "payee": {
+        "project": "accord-v1.testnet/accord-payee",
+        "wasm_hash": "24071443f098c10bbc2ddc0eef79ab99ec696039cf6eb06c14aa813d73e7e876",
+        "signing_pubkey": "ed25519:FAbZHA2MneL9ip9VsMeGNdiZt1WgdHtKQnGJHs4EoejL",
+        "pubkey_task_id": 13988
+      },
+      "observer": {
+        "project": "accord-v1.testnet/accord-observer",
+        "wasm_hash": "8240179af031fc4e5cdcea367bec113a0f8608015575319f97bd192d6c19a96d",
+        "signing_pubkey": "ed25519:CXZzXC5mxJgjaA519JWHQpQ9E8QGgjaHdidN9Sx24xgY",
+        "pubkey_task_id": 13989
+      },
+      "mandate_pubkey": "03b5cf04541350863d51f80103148ba1bb07e39f6a86eef499dba6857cd09d7376",
+      "model": "z-ai/glm-5.3-flash",
+      "published_at": 1794178281,
+      "factory": "accord-v2.testnet"
+    }
+  },
+  "inclusion": {
+    "head": {
+      "approvals_after_next": [
+        "ed25519:3PbxUSZ9MjoiEsuxJVvnaCbC7wmY6STDotKHswwt6NFG6c8qqNkkLbEaQTbvt2ChSZEVaeufkKJu66E2i5TnXDvF",
+        "ed25519:49yLzYeFLiGe71EWWrs6Eg71uYmNCGidtDN23iT41Zpm2sUKfNtte8by5VBPLh3kWtmxheLkVroeSQdtayy7bQH3",
+        "ed25519:3cED4xY1Q2uHnQ5nsb9EjYaCZzGFvPNVuopNUq9kA4hJji6c7wNNBAxvfAM46e43oSP2GkXXUDxsxjv5WTNhvUUu",
+        null,
+        "ed25519:MipsoaRm1B5ivQ4NpNhg9w39BQPLfU1N24msa5CB175RnirzNqJ7p9nA4jQcvLr9W5DT7fVUumYETpyEv4SR3Sa",
+        "ed25519:4SrQ7YRD64SEaMSbYciaBaYLd2Zjhh93PK7TuntEo6ztsuHt3eESUz7vLsG2SKKYwCnnshrgpCrQzNQ6kgsenkcy",
+        "ed25519:2DithqCrxaASP4uHw8Zwo9oGeyJtjLwjukBVAFQjDTXhhB82G9Phc6xNwt8zdRMi86hkiaZxRg1mW7EVSAWnCNMb",
+        "ed25519:39xFStDeN2HWsA6aWvrLAw4ko6UiWqQC919iRcTmPizjz76RXfhaSTQ3Bij53Dchr9EpsBZyhKfG9QLiT1smrBz8",
+        "ed25519:4qJAJDra4EjALusEmcr1NdBkscEu7eun7mkityRZEEbPDBnSNhNnqkZW35Yf5FjVK6TQWKsbTr65NHWKjhej6apo",
+        null,
+        "ed25519:32d4fM3cDYt2M6HQg9aPKuUD5HSv1N72oiJ2ojjWsFPFeAPZZ25btFkc6cPnaykKtutB2d1kHJLruM8X8Dbken7d",
+        "ed25519:3gdfBSpcUterX2SbKLhR42JBNyimKfFvy81myY6NXUQRn7XoiCA5gumFKGGWyaiASoG8KFPd8LxhqDZkJ6MBSTML",
+        "ed25519:3GzELHvFTf1ZUKkAqMvBb2vhzyxAPwXBXUaFNujxBjtkLfepGyzrZjYLaZo8bFqocKuBerLRHwpcTAdJgC1EZqdQ",
+        "ed25519:iJysfavyDapUDWCNGbbCj2HdygtDdKfiDueBDXpaes5GDGPiMvNScx44zy1kYZHydfZccBVk8iyRgbxiRUGFZ9u",
+        "ed25519:2xnawDWjeztx3t3kuhaFCuXXZhhAzvihUZBAYjacGxycpcxfAR89h332AwWcr9TaE1A8d7fKZqDwnW4iF55C71Nf",
+        "ed25519:5q17NgyE4Jiq2CsefJExs8NGK92bqeaw1T4UZt5mQB72a9FmdKyFd2dWDnqb9mFfHx1ZLeqSr742xy9QkvVx7kwc",
+        "ed25519:5rPBbnZ1YW6wapkePZVQtferFgWfRWTTnPyrSWdtketff4jiUXTVvh9obZ5S5K5ujbYkQzXWXcKNVW3vDNt8KnQX",
+        null,
+        "ed25519:54STjmDZqdVHEAyJxfwFuc56WWYjwQtkfG9Ro8oPQEjayqb8yqnaYtQeKw8f5JKwWcEdjziLFAtXA9e2gTvqdNdf",
+        "ed25519:kg3ZVo6ycBuTEEzACiWEqGrneukUqE8CffiKUtpeHy6VGxBHaBF8muJRzUQN7X3jdsttonNbpL87i1zcKonpW5c"
+      ],
+      "inner_lite": {
+        "block_merkle_root": "J7Ac1NvQAJNH2YmtX6u6uePsJPpkV11kTCicUWCW6w4U",
+        "epoch_id": "9J31X82xoPxHq37YpwRe23aZTbsT9sFv6B7LyoZK1bbH",
+        "height": 281949875,
+        "next_bp_hash": "ELwGJG5ikN76StUyiSmX2KFuK67f5FoBaKVEYFXFL1zF",
+        "next_epoch_id": "4rHGpgAFFTnusdMeoKJHq6LkXhK7GvJP6bk7VuWUbg7t",
+        "outcome_root": "GqkgLbvmkkTGmhxoZqUugTNAzHJyKrkue7mCG2o6JPEA",
+        "prev_state_root": "366iJ8SwLCahwUABoCtRjJn7CaKUHU37DFK4naQbxEji",
+        "timestamp": 1797164389642544000,
+        "timestamp_nanosec": "1797164389642544210"
+      },
+      "inner_rest_hash": "J68qfg9TgdHiMzYUH2hwEFSxYHTecy3gbWvfkrx81eMg",
+      "next_block_inner_hash": "F9jZLckUAVtSqfTK3MBn9PLrCcy3ha1LVo8SGtZcoL8q",
+      "next_bps": [
+        {
+          "account_id": "node0",
+          "public_key": "ed25519:Fhu82caSHHwNsahdcG9Y9wMvmuYzgJ7kWhUrig2JAt6N",
+          "stake": "105986303848095036386149602182786",
+          "validator_stake_struct_version": "V1"
+        },
+        {
+          "account_id": "node1",
+          "public_key": "ed25519:Bujixku9RDeJ11nBtDBtdwBprR9Pf3px5aSLCuXb3Gqw",
+          "stake": "100380722262820685832446553091079",
+          "validator_stake_struct_version": "V1"
+        },
+        {
+          "account_id": "kiln.pool.f863973.m0",
+          "public_key": "ed25519:Bq8fe1eUgDRexX2CYDMhMMQBiN13j8vTAVFyTNhEfh1W",
+          "stake": "97922693075624316109347273902885",
+          "validator_stake_struct_version": "V1"
+        },
+        {
+          "account_id": "node2",
+          "public_key": "ed25519:7uiJ5aexeiv2nUjcvVbYKHJJ8oDaekkvVd6zMtbXopi4",
+          "stake": "95329694587860094190210726947305",
+          "validator_stake_struct_version": "V1"
+        },
+        {
+          "account_id": "node3",
+          "public_key": "ed25519:J1W1qNCP3qz2RqmHVnkkt18LKNTM7bqTv8TyaYUkkyv",
+          "stake": "90279054831168903937818021193006",
+          "validator_stake_struct_version": "V1"
+        },
+        {
+          "account_id": "aurora.pool.f863973.m0",
+          "public_key": "ed25519:9c7mczZpNzJz98V1sDeGybfD4gMybP4JKHotH8RrrHTm",
+          "stake": "23801813760821549013583931842754",
+          "validator_stake_struct_version": "V1"
+        },
+        {
+          "account_id": "01node.pool.f863973.m0",
+          "public_key": "ed25519:3iNqnvBgxJPXCxu6hNdvJso1PEAc1miAD35KQMBCA3aL",
+          "stake": "20944959361285316931306135796555",
+          "validator_stake_struct_version": "V1"
+        },
+        {
+          "account_id": "stakely_v2.pool.f863973.m0",
+          "public_key": "ed25519:7BanKZKGvFjK5Yy83gfJ71vPhqRwsDDyVHrV2FMJCUWr",
+          "stake": "14095669620128257184826642559647",
+          "validator_stake_struct_version": "V1"
+        },
+        {
+          "account_id": "legends.pool.f863973.m0",
+          "public_key": "ed25519:AhQ6sUifJYgjqarXSAzdDZU9ZixpUesP9JEH1Vr7NbaF",
+          "stake": "11870598621584801988502570196259",
+          "validator_stake_struct_version": "V1"
+        },
+        {
+          "account_id": "validator4.testnet",
+          "public_key": "ed25519:873VJCA2tHMPoaDzg1wPz5y1GcNrg7rBmYXUC6vBzztF",
+          "stake": "5050226693120934319963473542801",
+          "validator_stake_struct_version": "V1"
+        },
+        {
+          "account_id": "validator5.testnet",
+          "public_key": "ed25519:D2anGBS6MeGPD6obCW3bQn5j5EWEQPFNJWft1JGp6W9y",
+          "stake": "5049974481857209734478669738448",
+          "validator_stake_struct_version": "V1"
+        },
+        {
+          "account_id": "validator6.testnet",
+          "public_key": "ed25519:6gC1TmU9VK7D6PFTAmixNxSc8ypbmSbYX5Da71WcynE7",
+          "stake": "5049834252499407619878212136418",
+          "validator_stake_struct_version": "V1"
+        },
+        {
+          "account_id": "validator7.testnet",
+          "public_key": "ed25519:4fktU6pys1MWqbSNRVwjjUGx3SnfWD2TDpyEHHJ8ZfLo",
+          "stake": "5049582041241509985629637177882",
+          "validator_stake_struct_version": "V1"
+        },
+        {
+          "account_id": "validator8.testnet",
+          "public_key": "ed25519:E5dPUGK2hvaJzC7tzSegXeSWcdpDWv5ryqPVabxQCyjC",
+          "stake": "5049430714496280444655803183132",
+          "validator_stake_struct_version": "V1"
+        },
+        {
+          "account_id": "ni.pool.f863973.m0",
+          "public_key": "ed25519:GfCfFkLk2twbAWdsS3tr7C2eaiHN3znSfbshS5e8NqBS",
+          "stake": "4564209010488226009543965440428",
+          "validator_stake_struct_version": "V1"
+        },
+        {
+          "account_id": "syn.pool.f863973.m0",
+          "public_key": "ed25519:7rGhZ9EyLkXoSqHNmpaArkM66PbPcKoewBv9rF7RMcfx",
+          "stake": "4535324968846757497003172349686",
+          "validator_stake_struct_version": "V1"
+        },
+        {
+          "account_id": "ts.pool.f863973.m0",
+          "public_key": "ed25519:2gync69ncuf7cZ2XpXbY4oG5zUD3XfRPYL1Fb1aPmdeZ",
+          "stake": "4511081151719466328309391199125",
+          "validator_stake_struct_version": "V1"
+        },
+        {
+          "account_id": "lunanova2.pool.f863973.m0",
+          "public_key": "ed25519:9Jv6e9Kye4wM9EL1XJvXY8CYsLi1HLdRKnTzXBQY44w9",
+          "stake": "4486102248914278134581245730587",
+          "validator_stake_struct_version": "V1"
+        },
+        {
+          "account_id": "validator9.testnet",
+          "public_key": "ed25519:CJUdVPQJcmALLvWBiXseN48ke4Qxq6rqbwx3FjowdxzJ",
+          "stake": "4042451013263957316191598834408",
+          "validator_stake_struct_version": "V1"
+        },
+        {
+          "account_id": "validator10.testnet",
+          "public_key": "ed25519:pjnNdMBvUZZ4FdE5Je7DbjHbXa9UozKvcKbbovVGrc4",
+          "stake": "4042129800782245433615814089668",
+          "validator_stake_struct_version": "V1"
+        }
+      ],
+      "prev_block_hash": "5P8v6QtaQkBeVitX33bQPTP1WpbjywGMgs5uAsUtrfSN"
+    },
+    "path": [
+      {
+        "block_header_lite": {
+          "inner_lite": {
+            "block_merkle_root": "BHDyuV2ei2MYmj9xJmst2V7zf3yX4EkPHvbjCPf4V3VG",
+            "epoch_id": "9QqUNHoDHPUW85SvYfs6dhb2RZTV3rynfMnNy9g5RiJ3",
+            "height": 276840944,
+            "next_bp_hash": "5b1azyfWhdNmZu1aDi1DVnPpkVTkR8bQ8jXYhw7bTzbr",
+            "next_epoch_id": "AMbxRcx7xgyv1sSN3iAa8NMCQkqXTABwAgizjSZUxB3M",
+            "outcome_root": "8VNcRKnKJuUMhocXqBtFKJtK6ciVvCTUpRBFtH6FQ2Fv",
+            "prev_state_root": "AhSCGzCeBW1QFGwrg8CKwtnc59ZzUu5Yc8nA73uXkSD7",
+            "timestamp": 1794179670208835600,
+            "timestamp_nanosec": "1794179670208835678"
+          },
+          "inner_rest_hash": "DGpe4gVSbYvaSApV8rqCf51adDYGBTqyqBUNkKq6zUif",
+          "prev_block_hash": "9yLrwZggE9i96oUAcELpf6VWpx9Vcad9NRPnrj9k2kaK"
+        },
+        "block_proof": [
+          {
+            "direction": "Right",
+            "hash": "GFMzEoJ5gf67aLfi3WbXkhXhRj6N1B9gdL573nbauo4m"
+          },
+          {
+            "direction": "Right",
+            "hash": "7ekUk6tct4GxVx54wGGwPqBHphT27rRPby8VQPhYav2F"
+          },
+          {
+            "direction": "Left",
+            "hash": "GRHe9rQZKp8pQY6zJrWJHzbnWisk6JPXh9cGNQdoAetf"
+          },
+          {
+            "direction": "Left",
+            "hash": "BVn4YbKyjpePj4ZyKH3fSziUig91tcQKJaBprVn1FZzC"
+          },
+          {
+            "direction": "Left",
+            "hash": "CCYP1DqeeHoVmU2jpicS9etZGQY3Khj6j6WurmQ4Qo39"
+          },
+          {
+            "direction": "Left",
+            "hash": "7ANNgfqWVrAHkFqEHePkgMu9RjrzWD1V7TJ73HDJsgEp"
+          },
+          {
+            "direction": "Right",
+            "hash": "8uLTUq9xNHbRJq3KyMFjr6acKXYeP3qdvWLRBVw1zfux"
+          },
+          {
+            "direction": "Left",
+            "hash": "F9y5ER2v1ihk8xcAGvXrgT6G8zaA7j2zVieFkgLSuPgg"
+          },
+          {
+            "direction": "Right",
+            "hash": "CWUd9Dk6N7jEviBB8AtxjE5kgrp5X3UnGLKGsGpE5jMb"
+          },
+          {
+            "direction": "Right",
+            "hash": "CNDb2StnrGkPyi7aJwBz4Kom1MF6DbP6hw7RFPaHp1ck"
+          },
+          {
+            "direction": "Right",
+            "hash": "DYhJq84eYQ3mUZAA3LYtqLBuvcocuQgApcpWfwqnjRnf"
+          },
+          {
+            "direction": "Left",
+            "hash": "DU7mB4tPP7TPfbpVXpHTLX54FfwD8R3rQKgEDtE25uPH"
+          },
+          {
+            "direction": "Left",
+            "hash": "HMvinaxhjjvbvSRrGwXh4LYRgSaH7Chg9vuQw3JhL5HV"
+          },
+          {
+            "direction": "Left",
+            "hash": "XJ4d8PbCf2huvXpKpwKyqy2Z186vryGxWXdj63hnk2g"
+          },
+          {
+            "direction": "Right",
+            "hash": "BLSNgYm8DW8aRxcSGPXWkjBAXHedVdbdwgXVKQberh11"
+          },
+          {
+            "direction": "Left",
+            "hash": "AnuVFTkcdfURodyp8aAaj1QKXxMtGM7ZXVWtBtJFCF9m"
+          },
+          {
+            "direction": "Left",
+            "hash": "9uv89gntBS5wF65QRQxDWeFvffzK45vaKZcK7SWqLTes"
+          },
+          {
+            "direction": "Left",
+            "hash": "Bmd7t1FQSAZ7r9RuyBzpd2HT6RgFvyBieWToMMmFNeWX"
+          },
+          {
+            "direction": "Right",
+            "hash": "3qSumAhtzZ3rDT6toMK5U1NdQNPDCcaWDW5MkBYL1F2P"
+          },
+          {
+            "direction": "Right",
+            "hash": "9WJkebnZURQcDJ1MaVZhdm5Y4pmignwYPExbRmejVat1"
+          },
+          {
+            "direction": "Right",
+            "hash": "4bmPaAj8QH9FUSyuHXRxoXLnntKaV4sX4MxmHtKtbfjn"
+          },
+          {
+            "direction": "Left",
+            "hash": "GPBqSwZtTQzi9PNCWaPDgoKJY6gGKnk2BHtHhLkZU8sd"
+          },
+          {
+            "direction": "Right",
+            "hash": "JCJvHeMj8Pgy6jiYduMy3oWuj8MjoTfLyUiQiBpWYGLA"
+          },
+          {
+            "direction": "Left",
+            "hash": "89qpNTTrZHCVb9s7GgJD3AQCEbN5z3ve8Wu7ciZBoUez"
+          },
+          {
+            "direction": "Left",
+            "hash": "GqRn64q7NGxnYYQp6LgsGoUjt6czGXfrBEoj1ye93TZe"
+          },
+          {
+            "direction": "Left",
+            "hash": "7HY9kNnrCdtz6toDJrUtJBukvS26arvia7MZUwFhtD3V"
+          },
+          {
+            "direction": "Left",
+            "hash": "Fc3RRTG2ecpCkWhZ3GBfqzXQ6aQoHTdeRsPPHrAUaQvU"
+          }
+        ],
+        "outcome_proof": {
+          "block_hash": "Htq5hEw3NzSzaF2YHevpWCShBoxgW1B9XnQBQrXPqAQz",
+          "id": "8b8FC1HeiHCTJcUaga87zWuNCg6LTgYGYDzRptdHh2H3",
+          "outcome": {
+            "executor_id": "northwind-demo.testnet",
+            "gas_burnt": 308727072010,
+            "logs": [],
+            "metadata": {
+              "gas_profile": null,
+              "version": 1
+            },
+            "receipt_ids": [
+              "8uSHFgfP7oh9AJ98yqwc2W5kBGdeaNMYoJbpfbjiXnom"
+            ],
+            "status": {
+              "SuccessReceiptId": "8uSHFgfP7oh9AJ98yqwc2W5kBGdeaNMYoJbpfbjiXnom"
+            },
+            "tokens_burnt": "30872707201000000000"
+          },
+          "proof": [
+            {
+              "direction": "Right",
+              "hash": "9J32svP8D61BjtKkAVomnHUsonAVQo2rJPkDSykJ1352"
+            },
+            {
+              "direction": "Right",
+              "hash": "4FjzkEDE3HjtgXVd1wp8gtdPDA7qG3tSR4cV55wyPCrQ"
+            }
+          ]
+        },
+        "outcome_root_proof": [
+          {
+            "direction": "Right",
+            "hash": "b7Km6z6V5Uuax7EnHJ8MziR35VoVDCEt585sYF4MYth"
+          },
+          {
+            "direction": "Left",
+            "hash": "5RwzgaQAPZD5AJfgAH6asH3nod4gFw73J93WmdcnBwx5"
+          }
+        ]
+      },
+      {
+        "block_header_lite": {
+          "inner_lite": {
+            "block_merkle_root": "GYcYuRyF3cdAtV5a91A61WgbyFK5gwu6Fs1CgmJsfuba",
+            "epoch_id": "9QqUNHoDHPUW85SvYfs6dhb2RZTV3rynfMnNy9g5RiJ3",
+            "height": 276840945,
+            "next_bp_hash": "5b1azyfWhdNmZu1aDi1DVnPpkVTkR8bQ8jXYhw7bTzbr",
+            "next_epoch_id": "AMbxRcx7xgyv1sSN3iAa8NMCQkqXTABwAgizjSZUxB3M",
+            "outcome_root": "76HCmXZaMjrh9yQK6fzvoTfJWaP47yER24vrXcnJAty1",
+            "prev_state_root": "Duw5i7edXdo38EU6RCQ4nHGr8Njmrt5M1ABS6FBHpWai",
+            "timestamp": 1794179670626651400,
+            "timestamp_nanosec": "1794179670626651276"
+          },
+          "inner_rest_hash": "95xdeUHqq1qnyzjBTkb7g1YErMsR6zuvyVWtaCKkSC9J",
+          "prev_block_hash": "Htq5hEw3NzSzaF2YHevpWCShBoxgW1B9XnQBQrXPqAQz"
+        },
+        "block_proof": [
+          {
+            "direction": "Left",
+            "hash": "Htq5hEw3NzSzaF2YHevpWCShBoxgW1B9XnQBQrXPqAQz"
+          },
+          {
+            "direction": "Right",
+            "hash": "7ekUk6tct4GxVx54wGGwPqBHphT27rRPby8VQPhYav2F"
+          },
+          {
+            "direction": "Left",
+            "hash": "GRHe9rQZKp8pQY6zJrWJHzbnWisk6JPXh9cGNQdoAetf"
+          },
+          {
+            "direction": "Left",
+            "hash": "BVn4YbKyjpePj4ZyKH3fSziUig91tcQKJaBprVn1FZzC"
+          },
+          {
+            "direction": "Left",
+            "hash": "CCYP1DqeeHoVmU2jpicS9etZGQY3Khj6j6WurmQ4Qo39"
+          },
+          {
+            "direction": "Left",
+            "hash": "7ANNgfqWVrAHkFqEHePkgMu9RjrzWD1V7TJ73HDJsgEp"
+          },
+          {
+            "direction": "Right",
+            "hash": "8uLTUq9xNHbRJq3KyMFjr6acKXYeP3qdvWLRBVw1zfux"
+          },
+          {
+            "direction": "Left",
+            "hash": "F9y5ER2v1ihk8xcAGvXrgT6G8zaA7j2zVieFkgLSuPgg"
+          },
+          {
+            "direction": "Right",
+            "hash": "CWUd9Dk6N7jEviBB8AtxjE5kgrp5X3UnGLKGsGpE5jMb"
+          },
+          {
+            "direction": "Right",
+            "hash": "CNDb2StnrGkPyi7aJwBz4Kom1MF6DbP6hw7RFPaHp1ck"
+          },
+          {
+            "direction": "Right",
+            "hash": "DYhJq84eYQ3mUZAA3LYtqLBuvcocuQgApcpWfwqnjRnf"
+          },
+          {
+            "direction": "Left",
+            "hash": "DU7mB4tPP7TPfbpVXpHTLX54FfwD8R3rQKgEDtE25uPH"
+          },
+          {
+            "direction": "Left",
+            "hash": "HMvinaxhjjvbvSRrGwXh4LYRgSaH7Chg9vuQw3JhL5HV"
+          },
+          {
+            "direction": "Left",
+            "hash": "XJ4d8PbCf2huvXpKpwKyqy2Z186vryGxWXdj63hnk2g"
+          },
+          {
+            "direction": "Right",
+            "hash": "BLSNgYm8DW8aRxcSGPXWkjBAXHedVdbdwgXVKQberh11"
+          },
+          {
+            "direction": "Left",
+            "hash": "AnuVFTkcdfURodyp8aAaj1QKXxMtGM7ZXVWtBtJFCF9m"
+          },
+          {
+            "direction": "Left",
+            "hash": "9uv89gntBS5wF65QRQxDWeFvffzK45vaKZcK7SWqLTes"
+          },
+          {
+            "direction": "Left",
+            "hash": "Bmd7t1FQSAZ7r9RuyBzpd2HT6RgFvyBieWToMMmFNeWX"
+          },
+          {
+            "direction": "Right",
+            "hash": "3qSumAhtzZ3rDT6toMK5U1NdQNPDCcaWDW5MkBYL1F2P"
+          },
+          {
+            "direction": "Right",
+            "hash": "9WJkebnZURQcDJ1MaVZhdm5Y4pmignwYPExbRmejVat1"
+          },
+          {
+            "direction": "Right",
+            "hash": "4bmPaAj8QH9FUSyuHXRxoXLnntKaV4sX4MxmHtKtbfjn"
+          },
+          {
+            "direction": "Left",
+            "hash": "GPBqSwZtTQzi9PNCWaPDgoKJY6gGKnk2BHtHhLkZU8sd"
+          },
+          {
+            "direction": "Right",
+            "hash": "JCJvHeMj8Pgy6jiYduMy3oWuj8MjoTfLyUiQiBpWYGLA"
+          },
+          {
+            "direction": "Left",
+            "hash": "89qpNTTrZHCVb9s7GgJD3AQCEbN5z3ve8Wu7ciZBoUez"
+          },
+          {
+            "direction": "Left",
+            "hash": "GqRn64q7NGxnYYQp6LgsGoUjt6czGXfrBEoj1ye93TZe"
+          },
+          {
+            "direction": "Left",
+            "hash": "7HY9kNnrCdtz6toDJrUtJBukvS26arvia7MZUwFhtD3V"
+          },
+          {
+            "direction": "Left",
+            "hash": "Fc3RRTG2ecpCkWhZ3GBfqzXQ6aQoHTdeRsPPHrAUaQvU"
+          }
+        ],
+        "outcome_proof": {
+          "block_hash": "GFMzEoJ5gf67aLfi3WbXkhXhRj6N1B9gdL573nbauo4m",
+          "id": "8uSHFgfP7oh9AJ98yqwc2W5kBGdeaNMYoJbpfbjiXnom",
+          "outcome": {
+            "executor_id": "a13.accord-v2.testnet",
+            "gas_burnt": 2099609239882,
+            "logs": [
+              "EVENT_JSON:{\"standard\":\"accord\",\"version\":\"1.0.0\",\"event\":\"agent_key_revoked\",\"data\":[{\"public_key\":\"ed25519:Gjzt1oem1U4Jk1hh2pxdqQSrZ4rJK55RBPgkPCDBxRhu\",\"reason\":\"buyer\"}]}"
+            ],
+            "metadata": {
+              "contracts": [
+                {
+                  "global_hash": "ECgsrZwyoZvoHDjawYhRnFbxoWtt6Sx9iaPsEzqwTTGz"
+                }
+              ],
+              "gas_profile": [
+                {
+                  "cost": "DELETE_KEY",
+                  "cost_category": "ACTION_COST",
+                  "gas_used": "94946625000"
+                },
+                {
+                  "cost": "NEW_ACTION_RECEIPT",
+                  "cost_category": "ACTION_COST",
+                  "gas_used": "108059500000"
+                },
+                {
+                  "cost": "BASE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "3706753554"
+                },
+                {
+                  "cost": "CONTRACT_LOADING_BASE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "35445963"
+                },
+                {
+                  "cost": "CONTRACT_LOADING_BYTES",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "544795644120"
+                },
+                {
+                  "cost": "LOG_BASE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "3543313050"
+                },
+                {
+                  "cost": "LOG_BYTE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "2296589634"
+                },
+                {
+                  "cost": "READ_CACHED_TRIE_NODE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "2280000000"
+                },
+                {
+                  "cost": "READ_MEMORY_BASE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "15659179200"
+                },
+                {
+                  "cost": "READ_MEMORY_BYTE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "3090483729"
+                },
+                {
+                  "cost": "READ_REGISTER_BASE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "7551495558"
+                },
+                {
+                  "cost": "READ_REGISTER_BYTE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "60911316"
+                },
+                {
+                  "cost": "STORAGE_READ_BASE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "56356845749"
+                },
+                {
+                  "cost": "STORAGE_READ_KEY_BYTE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "154762665"
+                },
+                {
+                  "cost": "STORAGE_READ_VALUE_BYTE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "3226327300"
+                },
+                {
+                  "cost": "STORAGE_WRITE_BASE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "64196736000"
+                },
+                {
+                  "cost": "STORAGE_WRITE_EVICTED_BYTE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "18467451525"
+                },
+                {
+                  "cost": "STORAGE_WRITE_KEY_BYTE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "352414335"
+                },
+                {
+                  "cost": "STORAGE_WRITE_VALUE_BYTE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "17835659925"
+                },
+                {
+                  "cost": "TOUCHING_TRIE_NODE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "31920000000"
+                },
+                {
+                  "cost": "UTF8_DECODING_BASE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "6223558122"
+                },
+                {
+                  "cost": "UTF8_DECODING_BYTE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "56858193405"
+                },
+                {
+                  "cost": "WASM_INSTRUCTION",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "140961139968"
+                },
+                {
+                  "cost": "WRITE_MEMORY_BASE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "11215179444"
+                },
+                {
+                  "cost": "WRITE_MEMORY_BYTE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "1726871448"
+                },
+                {
+                  "cost": "WRITE_REGISTER_BASE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "11462089944"
+                },
+                {
+                  "cost": "WRITE_REGISTER_BYTE",
+                  "cost_category": "WASM_HOST_COST",
+                  "gas_used": "4535265852"
+                }
+              ],
+              "version": 4
+            },
+            "receipt_ids": [
+              "CAkEkeFYhcWcP8ghUHUqYnFcWY8cL9dE1PahGxQoRx13",
+              "G4vBJbtVg2a6WsPyhgJchvcxGTHSRfzF82rrQ8uWmf1r"
+            ],
+            "status": {
+              "SuccessValue": ""
+            },
+            "tokens_burnt": "209960923988200000000"
+          },
+          "proof": []
+        },
+        "outcome_root_proof": [
+          {
+            "direction": "Left",
+            "hash": "7tkzFg8RHBmMw1ncRJZCCZAizgq4rwCftTKYLce8RU8t"
+          },
+          {
+            "direction": "Right",
+            "hash": "4A9zZ1umpi36rXiuaKYJZgAjhUH9WoTrnSBXtA3wMdV2"
+          },
+          {
+            "direction": "Right",
+            "hash": "7nd74xyfsfaUxAC14YmdWk4zzQzDX4W2ojpiZYtRL6of"
+          },
+          {
+            "direction": "Right",
+            "hash": "8SE94afZWxrJpNdtTN9b7D44JwPJ6oeLxFGVxpVZqwWH"
+          }
+        ]
+      }
+    ]
+  },
+  "witnesses": {
+    "epoch_id": "9J31X82xoPxHq37YpwRe23aZTbsT9sFv6B7LyoZK1bbH",
+    "producers": [
+      {
+        "account_id": "node0",
+        "public_key": "ed25519:Fhu82caSHHwNsahdcG9Y9wMvmuYzgJ7kWhUrig2JAt6N",
+        "stake": "105978180370174210603627282668009"
+      },
+      {
+        "account_id": "node1",
+        "public_key": "ed25519:Bujixku9RDeJ11nBtDBtdwBprR9Pf3px5aSLCuXb3Gqw",
+        "stake": "100373028433039176517268311625003"
+      },
+      {
+        "account_id": "kiln.pool.f863973.m0",
+        "public_key": "ed25519:Bq8fe1eUgDRexX2CYDMhMMQBiN13j8vTAVFyTNhEfh1W",
+        "stake": "97915187645146357881704292598551"
+      },
+      {
+        "account_id": "node2",
+        "public_key": "ed25519:7uiJ5aexeiv2nUjcvVbYKHJJ8oDaekkvVd6zMtbXopi4",
+        "stake": "95322387901608505791769760783937"
+      },
+      {
+        "account_id": "node3",
+        "public_key": "ed25519:J1W1qNCP3qz2RqmHVnkkt18LKNTM7bqTv8TyaYUkkyv",
+        "stake": "90272135258714663641011130521875"
+      },
+      {
+        "account_id": "aurora.pool.f863973.m0",
+        "public_key": "ed25519:9c7mczZpNzJz98V1sDeGybfD4gMybP4JKHotH8RrrHTm",
+        "stake": "23799989435402438827589564020253"
+      },
+      {
+        "account_id": "01node.pool.f863973.m0",
+        "public_key": "ed25519:3iNqnvBgxJPXCxu6hNdvJso1PEAc1miAD35KQMBCA3aL",
+        "stake": "20943354003717910331872806860513"
+      },
+      {
+        "account_id": "stakely_v2.pool.f863973.m0",
+        "public_key": "ed25519:7BanKZKGvFjK5Yy83gfJ71vPhqRwsDDyVHrV2FMJCUWr",
+        "stake": "14094589236557649786832054122663"
+      },
+      {
+        "account_id": "legends.pool.f863973.m0",
+        "public_key": "ed25519:AhQ6sUifJYgjqarXSAzdDZU9ZixpUesP9JEH1Vr7NbaF",
+        "stake": "11869688781895065866822205249529"
+      },
+      {
+        "account_id": "validator4.testnet",
+        "public_key": "ed25519:873VJCA2tHMPoaDzg1wPz5y1GcNrg7rBmYXUC6vBzztF",
+        "stake": "5049839610983458022905470344748"
+      },
+      {
+        "account_id": "validator5.testnet",
+        "public_key": "ed25519:D2anGBS6MeGPD6obCW3bQn5j5EWEQPFNJWft1JGp6W9y",
+        "stake": "5049587419050840928316188102238"
+      },
+      {
+        "account_id": "validator6.testnet",
+        "public_key": "ed25519:6gC1TmU9VK7D6PFTAmixNxSc8ypbmSbYX5Da71WcynE7",
+        "stake": "5049447200441126543897778498483"
+      },
+      {
+        "account_id": "validator7.testnet",
+        "public_key": "ed25519:4fktU6pys1MWqbSNRVwjjUGx3SnfWD2TDpyEHHJ8ZfLo",
+        "stake": "5049195008514335953929379584348"
+      },
+      {
+        "account_id": "validator8.testnet",
+        "public_key": "ed25519:E5dPUGK2hvaJzC7tzSegXeSWcdpDWv5ryqPVabxQCyjC",
+        "stake": "5049043693367769910689167573796"
+      },
+      {
+        "account_id": "ni.pool.f863973.m0",
+        "public_key": "ed25519:GfCfFkLk2twbAWdsS3tr7C2eaiHN3znSfbshS5e8NqBS",
+        "stake": "4563859179899021991264758130973"
+      },
+      {
+        "account_id": "syn.pool.f863973.m0",
+        "public_key": "ed25519:7rGhZ9EyLkXoSqHNmpaArkM66PbPcKoewBv9rF7RMcfx",
+        "stake": "4534977352117892216249230228456"
+      },
+      {
+        "account_id": "ts.pool.f863973.m0",
+        "public_key": "ed25519:2gync69ncuf7cZ2XpXbY4oG5zUD3XfRPYL1Fb1aPmdeZ",
+        "stake": "4510735393193472533902521671228"
+      },
+      {
+        "account_id": "lunanova2.pool.f863973.m0",
+        "public_key": "ed25519:9Jv6e9Kye4wM9EL1XJvXY8CYsLi1HLdRKnTzXBQY44w9",
+        "stake": "4485758404934004479274407100553"
+      },
+      {
+        "account_id": "validator9.testnet",
+        "public_key": "ed25519:CJUdVPQJcmALLvWBiXseN48ke4Qxq6rqbwx3FjowdxzJ",
+        "stake": "4042141173592603782118110649940"
+      },
+      {
+        "account_id": "validator10.testnet",
+        "public_key": "ed25519:pjnNdMBvUZZ4FdE5Je7DbjHbXa9UozKvcKbbovVGrc4",
+        "stake": "4041819985730700387439070298727"
+      }
+    ]
+  },
+  "attestation": null,
+  "built": {
+    "at": "2026-12-13T12:19:49.191Z",
+    "by": "@accord/sdk receipt builder",
+    "rpc": [
+      "archival-rpc.testnet.fastnear.com",
+      "archival-rpc.testnet.near.org"
+    ]
+  }
+}

@@ -774,7 +774,7 @@ OutLayer secrets (set with the OutLayer CLI or dashboard, never in the repositor
 
 ## 16. Receipts (`accord.receipt.v1`)
 
-One Accord event (a NEP-297 log of the agreement contract, section 4.6) as a JSON file that anyone can check with no network: `packages/sdk/src/receipt.ts` (format and verifier), `receiptbuild.ts` (builder), `nearproof.ts` (light-client proofs). Built from public chain data with no key; no contract or job change. The seven check domains are named after Northwind Cipher's CooL (`cool.receipt.v2`). Guide: `docs/receipts.md` at the repository root.
+One Accord event (a NEP-297 log of the agreement contract, section 4.6) as a JSON file that anyone can check with no network: `packages/sdk/src/receipt.ts` (format and verifier), `receiptbuild.ts` (builder), `nearproof.ts` (light-client proofs). Built from public chain data with no key; no contract or job change. The verifier imports only `@noble/curves`, `@noble/hashes` and `canonicalize` (its own base58, `base58.ts`), is exported alone as `@accord/sdk/receipt`, and runs in a browser: the website's `/verify` compiles it from this source and checks a dropped receipt file in the page. The seven check domains are named after Northwind Cipher's CooL (`cool.receipt.v2`). Guide: `docs/receipts.md` at the repository root.
 
 ```ts
 type AccordReceipt = {

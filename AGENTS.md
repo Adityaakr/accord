@@ -54,7 +54,7 @@ A keyless, read-only MCP server (11 tools, two of them for open tenders; stdio o
 
 ## Where the claims are
 
-Every public statement about Accord is one of seven claims, each with its limit, in [`platform/GOAL.md`](platform/GOAL.md) ("Claims and their limits"). The README and the site's `/security` carry the same table. The threat model is `platform/ARCHITECTURE.md` section 16.
+Every public statement about Accord is one of eight claims, each with its limit, in [`platform/GOAL.md`](platform/GOAL.md) ("Claims and their limits"). The README and the site's `/security` carry the same table. The threat model is `platform/ARCHITECTURE.md` section 16.
 
 ## Traction and business model
 

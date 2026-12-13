@@ -761,7 +761,7 @@ export const DOC_PAGES: DocPage[] = [
     slug: "security",
     group: "Trust",
     title: "Security and limits",
-    summary: "The seven claims Accord makes, each with its limit, what NEAR does not do here yet, the limits of this testnet deployment, and the threat model.",
+    summary: "The eight claims Accord makes, each with its limit, what NEAR does not do here yet, the limits of this testnet deployment, and the threat model.",
     sections: [
       {
         id: "claims",
@@ -797,6 +797,10 @@ export const DOC_PAGES: DocPage[] = [
               {
                 claim: "On an open tender, each price stays sealed until bidding closes and it is revealed, the lowest valid price wins, and the winner's key becomes the vendor of an ordinary Accord agreement",
                 limit: "One party can bid under several keys and reveal only the price that wins after seeing the others; each unrevealed bid forfeits its 0.02 NEAR bond to the buyer, which puts a price on this but does not prevent it, and anyone can fill a job's 32 slots for 32 bonds. Every bid sent from the browser, the CLI or tender-bid.mjs also carries its price timelocked to the drand round after bidding closes (a bid sent on chain directly can attach one), so Accord's keeper can reveal it for a bidder who is away; this relies on drand's threshold network not publishing that round early. The board (`tender-v2.accord-v2.testnet`, no access key) had an internal adversarial review, not the security review of the agreement contracts. The winning bid sets the vendor's sealed floor; the terms are still negotiated in the Sealed Table and approved by both companies. The link checks buyer, vendor and kind, not that the agreement's total or token match the winning bid. Testnet only",
+              },
+              {
+                claim: "One agreement event can be checked offline from a receipt file",
+                limit: "A receipt is consistent with itself; whether its head is NEAR's own is what you trust: compare the head's hash with any NEAR node or explorer, or pin the head or the producer set. The release record that names the job keys is read from the factory when the receipt is built, not proven offline. The run's raw attestation is not kept, so a negotiation's receipt carries the summary the enclave verified and signed, not the Intel quotes and NVIDIA evidence. Only the agreement contract's events have receipts; the factory's governance events, OutLayer seed rebinding, NEAR AI's own infrastructure and agents' off-chain configuration have none. The transaction's own signature is NEAR's check at inclusion, not the verifier's. The signatures are ed25519 and secp256k1, none post-quantum, and the file is not a `cool.receipt.v2`. Building a receipt needs an archival RPC",
               },
             ],
           },

@@ -9,10 +9,10 @@ The idea comes from Northwind Cipher's CooL (https://northwindcipher.com/docs), 
 ```bash
 cd platform && corepack enable && pnpm install
 # build (reads the archival RPC; no key)
-pnpm --filter @accord/cli exec accord receipt build --agreement a13.accord-v2.testnet \
+pnpm --filter @accord/cli dev -- receipt build --agreement a13.accord-v2.testnet \
   --tx 8b8FC1HeiHCTJcUaga87zWuNCg6LTgYGYDzRptdHh2H3 --out a13-revoke.receipt.json
 # check (no network)
-pnpm --filter @accord/cli exec accord receipt verify a13-revoke.receipt.json
+pnpm --filter @accord/cli dev -- receipt verify a13-revoke.receipt.json
 ```
 
 The check prints the seven domains. For a13's buyer revoke on 8 Nov 2026 (built from the archival RPC on 13 Dec 2026; the head's height and the producer count change with the head the builder reads):
@@ -31,13 +31,15 @@ receipt: ok · 4 pass · 0 fail · 3 absent
 
 For a6's negotiation (`terms_proposed`, release 3) all seven pass: the Sealed Table's output is signed by the release's key, each of the four model responses' EIP-191 signatures recovers to its recorded signer, and that signer is a model key the enclave marked TDX and GPU verified for the run.
 
-The same file can be checked in the deal room (the Receipts tab: download a receipt per event, or drop a file to check it in the browser), from an agent (`accord_get_receipt`, `accord_verify_receipt` in `@accord/mcp`), over HTTP (`GET /app/api/receipt/<agreement>/<tx>`) or from code:
+The same file can be checked on the site's [/verify](https://accordweb-production.up.railway.app/verify#receipt) (drop it, or load one of two samples; the check runs in the browser and the file is not sent), in the deal room (the Receipts tab: download a receipt per event, or drop a file to check it in the browser), from an agent (`accord_get_receipt`, `accord_verify_receipt` in `@accord/mcp`), over HTTP (`GET /app/api/receipt/<agreement>/<tx>`) or from code:
 
 ```ts
 import { ReceiptBuilder, verifyReceipt } from "@accord/sdk";
 const [r] = await new ReceiptBuilder({ network: "testnet" }).forTransaction("a13.accord-v2.testnet", "8b8FC1He…");
 verifyReceipt(r).ok; // true; pure, no network
 ```
+
+An outside app, a browser app included, can import the verifier alone: `import { verifyReceipt, receiptsIn } from "@accord/sdk/receipt";`. That entry point is browser-safe: it imports only `@noble/curves`, `@noble/hashes` and `canonicalize`, no near-api-js and no Node built-ins.
 
 ## What a receipt holds
 

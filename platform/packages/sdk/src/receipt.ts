@@ -10,7 +10,7 @@
 // NEAR block). `verifyReceipt` is pure: no network, no clock. Browser-safe.
 
 import { ed25519 } from "@noble/curves/ed25519";
-import { baseDecode } from "near-api-js";
+import { base58Decode as baseDecode } from "./base58.js";
 import { checkResponses, recoverEip191, responseText, type ResponseRecord } from "./eip191.js";
 import { jcs, jcsSha256, sha256Hex, signedBytes } from "./hash.js";
 import { fromBase64 } from "./bytes.js";

@@ -20,7 +20,7 @@ import { NearAiLogo } from "../components/NearAiLogo"
    content section of stacked table blocks in the template's table style.
    Copy: copy brief ACCORD_WEBSITE_CONTENT.md A10 (hero + the Area / What to know table). The trust model blocks
    reuse the brief's (v4) wording as parked in copy brief framer-port/content-sections/Security.tsx: per-piece
-   table, privacy table and the "what we do not claim" bullets. The six-claims table is byte for byte from kit v7
+   table, privacy table and the "what we do not claim" bullets. The claims table is byte for byte from
    GOAL.md; the keeper block follows kit v7 ARCHITECTURE.md.
    No footnote markers on this page.
 ------------------------------------------------------------------- */
@@ -126,6 +126,11 @@ const CLAIMS: Row[] = [
     "On an open tender, each price stays sealed until bidding closes and it is revealed, the lowest valid price wins, and the winner's key becomes the vendor of an ordinary Accord agreement",
     "The tender board stores only a sha256 commitment of each price, and accepts a bid only with the bidder's own ed25519 signature, checked on chain; a reveal must open that commitment; the award is computed on chain by a rule anyone can call; the buyer's link to the agreement is stored only if the factory confirms a procurement agreement with that buyer and the winner's key as vendor",
     <>One party can bid under several keys and reveal only the price that wins after seeing the others; each unrevealed bid forfeits its 0.02 NEAR bond to the buyer, which puts a price on this but does not prevent it, and anyone can fill a job&apos;s 32 slots for 32 bonds. Every bid sent from the browser, the CLI or tender-bid.mjs also carries its price timelocked to the drand round after bidding closes (a bid sent on chain directly can attach one), so Accord&apos;s keeper can reveal it for a bidder who is away; this relies on drand&apos;s threshold network not publishing that round early. The board (<Mono>tender-v2.accord-v2.testnet</Mono>, no access key) had an internal adversarial review, not the security review of the agreement contracts. The winning bid sets the vendor&apos;s sealed floor; the terms are still negotiated in the Sealed Table and approved by both companies. The link checks buyer, vendor and kind, not that the agreement&apos;s total or token match the winning bid. Testnet only</>,
+  ],
+  [
+    "One agreement event can be checked offline from a receipt file",
+    <>An <Mono>accord.receipt.v1</Mono> file carries the event as the agreement logged it, the transaction behind it, the signed enclave output and the release record where the event has them, and NEAR light-client proofs from the transaction to the event under a final head with its block producers&apos; approvals; <Mono>@accord/sdk</Mono>&apos;s verifier (in the CLI, the MCP server, the deal room and the site&apos;s <Mono>/verify</Mono>) checks, with no network, account or key, the sha256 over JCS of the record, the Merkle paths, approvals from producers holding more than two thirds of the stake, the enclave key&apos;s signature and each model response&apos;s signature</>,
+    <>A receipt is consistent with itself; whether its head is NEAR&apos;s own is what you trust: compare the head&apos;s hash with any NEAR node or explorer, or pin the head or the producer set. The release record that names the job keys is read from the factory when the receipt is built, not proven offline. The run&apos;s raw attestation is not kept, so a negotiation&apos;s receipt carries the summary the enclave verified and signed, not the Intel quotes and NVIDIA evidence. Only the agreement contract&apos;s events have receipts; the factory&apos;s governance events, OutLayer seed rebinding, NEAR AI&apos;s own infrastructure and agents&apos; off-chain configuration have none. The transaction&apos;s own signature is NEAR&apos;s check at inclusion, not the verifier&apos;s. The signatures are ed25519 and secp256k1, none post-quantum, and the file is not a <Mono>cool.receipt.v2</Mono>. Building a receipt needs an archival RPC</>,
   ],
 ]
 
