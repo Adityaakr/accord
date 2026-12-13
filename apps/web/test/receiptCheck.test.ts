@@ -3,7 +3,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import a13 from "../public/receipts/a13-revoke.receipt.json?raw"
 import a6 from "../public/receipts/a6-negotiation.receipt.json?raw"
-import { MAX_RECEIPT_FILE_BYTES, SAMPLE_RECEIPTS, blockUrl, checkReceiptFile, checkReceiptText, verdictSummary } from "../src/lib/receiptCheck"
+import { MAX_RECEIPT_FILE_BYTES, checkReceiptFile, checkReceiptText } from "../src/lib/receiptCheck"
+import { SAMPLE_RECEIPTS, blockUrl, verdictSummary } from "../src/lib/receiptView"
 
 const SAMPLES = [a13, a6]
 const sample = (i: number) => SAMPLES[i]!

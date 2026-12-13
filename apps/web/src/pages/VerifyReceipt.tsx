@@ -1,9 +1,12 @@
-import { useState, type DragEvent } from "react"
+import { useRef, useState, type DragEvent } from "react"
 import type { ReceiptStatus } from "@accord/sdk/receipt"
 import { QuietLink } from "../components/QuietLink"
 import { CopyButton } from "../components/CopyButton"
 import { LINKS } from "../content/links"
-import { SAMPLE_RECEIPTS, blockUrl, checkReceiptFile, checkReceiptText, verdictSummary, type CheckedReceipt, type FileCheck } from "../lib/receiptCheck"
+import { SAMPLE_RECEIPTS, blockUrl, verdictSummary, type CheckedReceipt, type FileCheck } from "../lib/receiptView"
+
+/* The verifier (the SDK and its curves, about 35 KB gzipped) loads on the first check, not with the page */
+const verifier = () => import("../lib/receiptCheck")
 import tl from "../styles/Timeline.module.css"
 import styles from "./Verify.module.css"
 
@@ -19,31 +22,36 @@ export function VerifyReceipt() {
   const [result, setResult] = useState<FileCheck | null>(null)
   const [busy, setBusy] = useState(false)
   const [over, setOver] = useState(false)
+  /* Only the latest file's answer is shown, even when an earlier one finishes later */
+  const latest = useRef(0)
 
-  async function check(label: string, read: () => Promise<FileCheck>) {
+  async function check(label: string, read: () => Promise<FileCheck>, failed: string) {
+    const n = ++latest.current
     setName(label)
     setResult(null)
     setBusy(true)
+    let next: FileCheck
     try {
-      setResult(await read())
+      next = await read()
     } catch {
-      setResult({ ok: false, error: "The file could not be read." })
-    } finally {
-      setBusy(false)
+      next = { ok: false, error: failed }
     }
+    if (n !== latest.current) return
+    setResult(next)
+    setBusy(false)
   }
 
   function choose(file: File | undefined) {
-    if (file) void check(file.name, () => checkReceiptFile(file))
+    if (file) void check(file.name, async () => (await verifier()).checkReceiptFile(file), "The file could not be read.")
   }
 
   function sample(file: string) {
     const label = file.split("/").pop() ?? file
     void check(label, async () => {
-      const r = await fetch(file)
+      const [r, v] = await Promise.all([fetch(file), verifier()])
       if (!r.ok) return { ok: false, error: "The sample could not be loaded from this site." }
-      return checkReceiptText(await r.text())
-    })
+      return v.checkReceiptText(await r.text())
+    }, "The sample could not be loaded from this site.")
   }
 
   function onDrop(e: DragEvent<HTMLLabelElement>) {
