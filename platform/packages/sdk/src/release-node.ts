@@ -194,3 +194,4 @@ export function cachedReleaseProof(proof: ReleaseProof, o: CacheOptions = {}): R
 }
 
 export { quoteProof, checkInstance, judgeInstances, type InstanceCheck } from "./model-node.js";
+export { checkEvidence, evidenceProof, fetchEvidence, EVIDENCE_STORE, type EvidenceResult } from "./evidence-node.js";

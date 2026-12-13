@@ -1,7 +1,7 @@
 // The real dependencies: the SDK over RPC, keys from the environment, files on disk.
 
 import { writeFile, readFile } from "node:fs/promises";
-import { quoteProof } from "@accord/sdk/node";
+import { evidenceProof, quoteProof } from "@accord/sdk/node";
 import { KeyPair } from "near-api-js";
 import {
   Accord, KeySigner, ReceiptBuilder, TGAS, deriveDocKey, preflight, readCheckpoints, sealedCheck, verify, type Network,
@@ -50,6 +50,7 @@ export function realDeps(o: RealDepsOptions): Deps {
       releaseProof: realReleaseProof(o.env),
       // the model check verifies the TDX quotes and GPU evidence in NEAR AI's report (Intel collateral, NVIDIA NRAS)
       modelProof: quoteProof(),
+      evidenceProof: evidenceProof(),
     }),
     sealedCheck: async (agreement, other) => {
       const s = needSigner();

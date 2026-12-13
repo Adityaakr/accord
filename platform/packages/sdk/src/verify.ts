@@ -6,6 +6,7 @@ import { baseDecode } from "near-api-js";
 import { bytesToHex, randomBytes } from "@noble/hashes/utils";
 import type { Accord } from "./accord.js";
 import { KNOWN_FACTORIES } from "./chain.js";
+import { PQ_KEYS, pqCheck } from "./pq.js";
 import { jcsSha256, signedBytes } from "./hash.js";
 import { recoverEip191, responseText, type ResponseRecord } from "./eip191.js";
 import { fromBase64 } from "./bytes.js";
@@ -70,12 +71,18 @@ export interface ReleaseJob {
  * when the proof could not be run here (the tool is missing, the record API is unreachable).
  */
 /** `settled`: a `not_checked` verdict that will not change on a later run (a worker build OutLayer has de-listed). */
+/**
+ * Release 8: the run's evidence file (`model.evidence_sha256`) fetched and checked offline (`evidenceProof` in
+ * `@accord/sdk/node`). `not_checked` when there is no file to check; the model check then falls back to today's report.
+ */
+export type EvidenceProof = (out: Record<string, unknown>, release: number) => Promise<{ status: "ok" | "fail" | "not_checked"; detail: string; signers: string[] }>;
+
 export type ReleaseProof = (job: ReleaseJob) => Promise<{ status: "ok" | "fail" | "not_checked"; detail: string; settled?: boolean }>;
 
 export async function verify(
   accord: Accord,
   agreement: string,
-  opts: { nonce?: string; nearAiKey?: string; factories?: string[]; releaseProof?: ReleaseProof; modelProof?: ModelProof } = {},
+  opts: { nonce?: string; nearAiKey?: string; factories?: string[]; releaseProof?: ReleaseProof; modelProof?: ModelProof; evidenceProof?: EvidenceProof; pqPins?: typeof PQ_KEYS } = {},
 ): Promise<VerifyReport> {
   const deal = accord.agreement(agreement);
   let a: Awaited<ReturnType<typeof deal.get>>;
@@ -141,8 +148,12 @@ export async function verify(
     const agreementOk = out.agreement === agreement;
     const termsLine = sealedTerms(out, a.terms_hash);
     const responses = sealedResponses(out);
-    add("sealed", sigOk && commitOk && agreementOk && termsLine.ok && responses.ok ? "ok" : "fail",
-      `outcome signature ${sigOk ? "ok" : "bad"} · ${termsLine.detail} · ${responses.detail} · commitments ${commitOk ? "match" : "differ"} · agreement ${agreementOk ? "matches" : "differs"}`);
+    // release 8: the run used the agreement's model (the contract checks it too), and the ML-DSA-65 co-signature
+    const modelLine = sealedModel(out, a.model);
+    const pq = pqCheck(out, a.factory, a.release, "sealed_table", opts.pqPins);
+    const pqLine = pq.status === "absent" ? "" : ` · ${pq.detail}`;
+    add("sealed", sigOk && commitOk && agreementOk && termsLine.ok && responses.ok && modelLine.ok && pq.status !== "fail" ? "ok" : "fail",
+      `outcome signature ${sigOk ? "ok" : "bad"}${pqLine} · ${termsLine.detail} · ${responses.detail}${modelLine.detail ? ` · ${modelLine.detail}` : ""} · commitments ${commitOk ? "match" : "differ"} · agreement ${agreementOk ? "matches" : "differs"}`);
   }
 
   // release: the job keys came from pubkey runs; checking the quote needs OutLayer's attestation record.
@@ -166,11 +177,18 @@ export async function verify(
 
   // model: NEAR AI's attestation report, fetched with a fresh nonce chosen here. A local node's outcome says it
   // came from the deterministic local negotiator; no model ran, so there is nothing to attest.
-  const local = outText ? (JSON.parse(outText) as { model?: { local?: string } }).model?.local : undefined;
+  const parsed = outText ? (JSON.parse(outText) as Record<string, unknown> & { model?: { local?: string; evidence_sha256?: string } }) : null;
+  const local = parsed?.model?.local;
+  // release 8: the run's own attestation, from its evidence file, checked offline; today's report only without it
+  const evidence = parsed?.model?.evidence_sha256 && opts.evidenceProof
+    ? await opts.evidenceProof(parsed, a.release).catch((e: unknown) => ({ status: "not_checked" as const, detail: e instanceof Error ? e.message : String(e), signers: [] }))
+    : null;
   if (local) add("model", "not_checked", `no model ran: ${local} (local node)`);
+  else if (evidence && evidence.status !== "not_checked") add("model", evidence.status, `${a.model} · ${evidence.detail}`);
   else {
     const ran = runSigners(outText);
-    add(...(await modelCheck(a.model, opts.nonce ?? bytesToHex(randomBytes(32)), opts.nearAiKey, opts.modelProof, ran.signers, !ran.all)));
+    const [name, status, detail] = await modelCheck(a.model, opts.nonce ?? bytesToHex(randomBytes(32)), opts.nearAiKey, opts.modelProof, ran.signers, !ran.all);
+    add(name, status, evidence ? `${detail} · the run's evidence file not checked: ${evidence.detail}` : detail);
   }
 
   // payee: the current recipient's chain of approvals, and its proof signed by the release's Payee key.
@@ -181,8 +199,9 @@ export async function verify(
   } else {
     const proof = active.proof ? (JSON.parse(active.proof) as Record<string, unknown>) : null;
     const proofOk = proof !== null && verifyEd25519(proof, release.payee.signing_pubkey);
-    add("payee", proofOk ? "ok" : "fail",
-      `${active.account} · proof ${active.domain} ${proofOk ? "signed by the release's payee key" : "signature bad"} · authority approved · buyer accepted · active`);
+    const pq = proof ? pqCheck(proof, a.factory, a.release, "payee", opts.pqPins) : null;
+    add("payee", proofOk && pq?.status !== "fail" ? "ok" : "fail",
+      `${active.account} · proof ${active.domain} ${proofOk ? "signed by the release's payee key" : "signature bad"}${pq && pq.status !== "absent" ? ` · ${pq.detail}` : ""} · authority approved · buyer accepted · active`);
   }
 
   // record: the counts the views report, and the money they add up to.
@@ -237,6 +256,17 @@ export function sealedTerms(out: Record<string, unknown>, onChain: string | null
   if (computed !== out.terms_hash) return { ok: false, detail: "terms hash differs from sha256(JCS(terms))" };
   if (onChain !== null && onChain !== computed) return { ok: false, detail: "terms hash differs from the agreement's" };
   return { ok: true, detail: "terms hash recomputed" };
+}
+
+/**
+ * Release 8 outputs (they carry `protocol_sha256`) name the model they ran, and it must be the agreement's; an
+ * outcome reached before any model call (`BAD_INPUT`) may name none. Earlier releases did not check it: no line.
+ */
+export function sealedModel(out: Record<string, unknown>, agreementModel: string): { ok: boolean; detail: string } {
+  if (out.protocol_sha256 === undefined) return { ok: true, detail: "" };
+  const id = (out.model as { id?: unknown } | null | undefined)?.id;
+  if (id === undefined && out.no_deal_reason === "BAD_INPUT") return { ok: true, detail: "no model called (BAD_INPUT)" };
+  return id === agreementModel ? { ok: true, detail: `model ${agreementModel} as agreed` } : { ok: false, detail: `model ${String(id)} is not the agreement's ${agreementModel}` };
 }
 
 /**

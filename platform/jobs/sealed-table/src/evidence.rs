@@ -4,7 +4,8 @@
 //!
 //! - `report`: NEAR AI's report, the exact bytes the job verified (`sha256(report) == model.report_sha256`);
 //! - `collateral`: the Intel collateral each quote verified with (signed by Intel, so it can come from anywhere);
-//! - `nras`: NVIDIA's answer for each model instance, with the published key that verified its token;
+//! - `nras`: NVIDIA's answer for each model instance (`instance`: its index in `model_attestations`), with the
+//!   published key that verified its token;
 //! - `pq_pubkey`: the Sealed Table's ML-DSA-65 public key, whose sha256 the output's `pq_pubkey_sha256` names.
 //!
 //! The file is too large for the signed output (NEAR AI's report alone is about 450 KB) and for chain state, so the
@@ -104,7 +105,7 @@ pub fn build(run: &Run, a: &Attestation, pq_pubkey: &[u8]) -> Option<Sidecar> {
     let nras: Vec<Value> = ev
         .nras
         .iter()
-        .map(|n| json!({"signing_address": n.signing_address, "answer": n.answer, "jwk": n.jwk}))
+        .map(|n| json!({"instance": n.instance, "signing_address": n.signing_address, "answer": n.answer, "jwk": n.jwk}))
         .collect();
     m.insert("nras".into(), json!(nras));
     m.insert("pq_pubkey".into(), json!(STANDARD.encode(pq_pubkey)));

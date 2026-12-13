@@ -398,6 +398,13 @@ fn malformed_input_gets_an_unsigned_error() {
     }
 }
 
+fn recorded_now() -> u64 {
+    let rec: Value =
+        serde_json::from_slice(&std::fs::read(fixture_path("attestation.recorded.json")).unwrap())
+            .unwrap();
+    rec["now"].as_u64().unwrap()
+}
+
 /// The real attestation recorded on 13 Dec 2026 (`tests/live.rs record_attestation`), replayed offline.
 fn recorded_attestation() -> accord_sealed_table::attest::Attestation {
     let rec: Value =
@@ -433,7 +440,7 @@ fn release_8_output_binds_the_evidence_file_and_carries_both_signatures() {
     type Posted = Vec<(String, Vec<(String, String)>, Vec<u8>)>;
     let posted: Rc<RefCell<Posted>> = Rc::default();
     let keep = posted.clone();
-    let host = TestHost::new(move |r| {
+    let mut host = TestHost::new(move |r| {
         keep.borrow_mut().push((
             r.url.clone(),
             r.headers.clone(),
@@ -441,6 +448,8 @@ fn release_8_output_binds_the_evidence_file_and_carries_both_signatures() {
         ));
         Ok(json_response(201, &json!({"ok": true})))
     });
+    // one clock for the run, as in the enclave: the recording's, so the evidence file's run time is the attestation's
+    host.now = recorded_now();
     let out = run::negotiate_with(&host, &src, &input(), &secrets(), &mut ai);
     contract_accepts(&out, &src)
         .expect("the contract's rules pass")

@@ -1,13 +1,13 @@
 // The real dependencies: the SDK over RPC; the agent and principal signers only when their variables are set.
 
-import { Accord, KeySigner, ReceiptBuilder, TENDER_BOARDS, TenderBoardClient, addBidSecret, bidderKey, isBoardId, nextNonce, preflight, prepareBid, secretFor, recordReleaseProof, verify, type Network, type ModelProof, type ReleaseProof } from "@accord/sdk";
+import { Accord, KeySigner, ReceiptBuilder, TENDER_BOARDS, TenderBoardClient, addBidSecret, bidderKey, isBoardId, nextNonce, preflight, prepareBid, secretFor, recordReleaseProof, verify, type Network, type ModelProof, type ReleaseProof, type EvidenceProof } from "@accord/sdk";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
-import { cachedReleaseProof, outlayerVerifyProof, quoteProof } from "@accord/sdk/node";
+import { cachedReleaseProof, evidenceProof, outlayerVerifyProof, quoteProof } from "@accord/sdk/node";
 import type { McpDeps } from "./tools.js";
 
-export { quoteProof };
+export { evidenceProof, quoteProof };
 import type { Env } from "./env.js";
 
 function signer(accountId: string, secret: string, accord: Accord, what: string): KeySigner {
@@ -32,6 +32,8 @@ export interface ReadOptions {
   releaseProof?: ReleaseProof;
   /** The hardware part of the model check (`quoteProof`); without it the model check stays partial. */
   modelProof?: ModelProof;
+  /** Release 8: the run's evidence file, fetched by hash and checked offline (`evidenceProof`). */
+  evidenceProof?: EvidenceProof;
   /** The tender board to read; by default the network's deployed board. */
   tenderBoard?: string;
 }
@@ -66,7 +68,7 @@ export function readDeps(accord: Accord, o: ReadOptions = {}): McpDeps {
       archivalRpc: o.archivalRpc, approvalsUrl: o.approvalsUrl,
     }),
     // the same release check as the CLI and the app's /api/verify: outlayer-verify when the caller passes it
-    verify: (agreement) => verify(accord, agreement, { nearAiKey: o.nearAiKey, factories: [second], releaseProof, modelProof: o.modelProof }),
+    verify: (agreement) => verify(accord, agreement, { nearAiKey: o.nearAiKey, factories: [second], releaseProof, modelProof: o.modelProof, evidenceProof: o.evidenceProof }),
     tokenSymbol: (token) => {
       let s = symbols.get(token);
       if (!s) {
@@ -93,6 +95,7 @@ export function realDeps(env: Env): McpDeps {
     approvalsUrl: env.ACCORD_APPROVALS_URL || undefined,
     releaseProof: releaseProofFromEnv(env),
     modelProof: quoteProof(),
+    evidenceProof: evidenceProof(),
   });
   if (env.ACCORD_AGENT_KEY && env.AGENT_AGREEMENT) {
     if (network === "mainnet") throw new Error("the agent signs on testnet only");

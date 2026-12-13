@@ -88,6 +88,8 @@ pub struct Evidence {
 
 #[derive(Clone, Debug)]
 pub struct NrasEvidence {
+    /// The model instance this answer is for: its index in the report's `model_attestations`.
+    pub instance: usize,
     pub signing_address: String,
     /// NRAS's JSON answer as received (`[["JWT", <overall token>], {<per GPU tokens>}]`).
     pub answer: Value,
@@ -634,6 +636,7 @@ pub fn verify_part(
                 Some(p) => match nras(host, keys, &p, nonce, now) {
                     Ok((ok, answer, jwk)) => {
                         kept = Some(NrasEvidence {
+                            instance: 0,
                             signing_address: addr.clone(),
                             answer,
                             jwk,
@@ -697,9 +700,10 @@ pub fn attest(host: &dyn Host, api_key: &str, model: &str) -> Result<Attestation
         .and_then(Value::as_array)
         .map(|cs| {
             cs.iter()
-                .map(|c| {
+                .enumerate()
+                .map(|(i, c)| {
                     let (part, kept) = verify_part(host, &coll, &keys, c, &nonce, now, true);
-                    nras.extend(kept);
+                    nras.extend(kept.map(|k| NrasEvidence { instance: i, ..k }));
                     part
                 })
                 .collect()
