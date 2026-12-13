@@ -1,0 +1,73 @@
+Black Box
+
+# A flight recorder for AI agents.
+
+Replay everything an agent did in an Accord agreement, in order, from sealed records. Every entry is checked in your browser, and the whole recording is one file anyone can check offline.
+
+Example [a153 33 events, one refused payment, 13 Dec 2026](/blackbox/a153.accord-v2.testnet)
+
+Recent agreements live from the app
+
+- 01 [a154](/blackbox/a154.accord-v2.testnet) My first deal room · release 9 · 1 refused Settled
+
+- 02 [a153](/blackbox/a153.accord-v2.testnet) My first deal room · release 8 · 1 refused Settled
+
+- 03 [a152](/blackbox/a152.accord-v2.testnet) Liquidity reporting integration · release 8 Attested
+
+- 04 [a151](/blackbox/a151.accord-v2.testnet) My first deal room · release 7 · 1 refused Settled
+
+- 05 [a150](/blackbox/a150.accord-v2.testnet) My first deal room · release 7 · 1 refused Settled
+
+- 06 [a149](/blackbox/a149.accord-v2.testnet) My first deal room · release 7 · 1 refused Settled
+
+- 07 [a148](/blackbox/a148.accord-v2.testnet) My first deal room · release 7 · 1 refused Settled
+
+- 08 [a147](/blackbox/a147.accord-v2.testnet) My first deal room · release 7 · 1 refused Settled
+
+Opening one records it live: its transactions, one receipt each, and the receipt log's records about it, read from the app's public routes and checked here as they arrive.
+
+What a recording holds accord.blackbox.v1
+
+- 01 On-chain events Every event the agreement contract emitted, each an accord.receipt.v1: the event, its transaction and NEAR light-client proofs to a head approved by the block producers the receipt names checked
+
+- 02 Agent records What the demo agent read and meant to do before it signed, what came back, its decision for each inbox message, and the configuration Accord's services ran under, from the hash-chained receipt log checked
+
+- 03 Notary checkpoints The log's head, written on NEAR by Accord's keeper on notary.accord-v2.testnet and read from there by the recorder, not from the app, so a rewritten log shows. A record sealed after the newest checkpoint reads not checked until the next one checked
+
+- 04 Attestation evidence For a negotiation: the model keys the enclave verified (TDX and GPU) in the output it signed, and the sha256 of NEAR AI's report. Recordings carry the raw report once the builder stores it (release 8 evidence files, in review) partial
+
+What a pass proves
+
+- 01 Each on-chain entry is in a NEAR block approved by the block producers its receipt names, and says what the chain says: change one byte of its record and its binding check fails.
+
+- 02 Each agent record hashes to the binding hash its log entry holds, and the entries chain to the log's head: an edited, removed or reordered record fails.
+
+- 03 Every check runs in your browser, or with the CLI, from the file alone: no account, no key, nothing uploaded.
+
+What it does not prove
+
+- 01 That the head is NEAR's own: compare its block hash with any NEAR node or explorer, or pin it with --trust-head.
+
+- 02 That a service sealed everything it did, or ran the configuration it sealed. The log proves only that what was sealed has not changed since.
+
+- 03 That the log was not rewritten before a notary checkpoint covered it: a record sealed after the newest checkpoint reads not checked until the keeper writes the next one.
+
+- 04 Anything about a mandate's limits, the instructions or the negotiation transcript: a recording carries commitments and hashes, never those.
+
+The claims and their limits are the same as everywhere else on this site.[Security](/security)[The format](https://github.com/Adityaakr/accord/blob/main/docs/blackbox.md)
+
+Check it yourself from platform/, no key
+
+accord blackbox build --agreement a153.accord-v2.testnet --out a153.json
+
+accord blackbox verify a153.json
+
+On the example's file (export it from its page) the last line reads blackbox: ok · 33 entries · 33 pass · 0 fail · 0 not checked. Edit one byte of a record and that entry fails and the command exits 1. The same file opens on [/verify](/verify#receipt)
+
+Show it on your site static, links to the recording
+
+<a href="http://localhost:5180/blackbox/a153.accord-v2.testnet" title="Replay and check this agent's recording"><img src="http://localhost:5180/blackbox/badge.svg" alt="Recorded by Accord Black Box" width="232" height="28"></a>
+
+[![Recorded by Accord Black Box](http://localhost:5180/blackbox/badge.svg)](http://localhost:5180/blackbox/a153.accord-v2.testnet)
+
+The badge is a fixed picture: it never shows a result. It links to /blackbox/a153.accord-v2.testnet, where the recording is checked in the visitor's own browser.

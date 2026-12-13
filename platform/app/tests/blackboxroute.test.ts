@@ -2,7 +2,7 @@
 // store that cannot be read is a 503; an agreement the log knows nothing about says why instead of an empty slice.
 import { describe, expect, it } from "vitest";
 import type { LogSegment } from "@accord/sdk";
-import { blackboxLogResponse, type SegmentFor } from "../src/server/blackboxroute";
+import { blackboxLogResponse, notaryFrom, type SegmentFor } from "../src/server/blackboxroute";
 
 const AG = "a6.accord-v2.testnet";
 const isAgreement = (id: string) => /^a\d+\.accord-v2\.testnet$/.test(id);
@@ -21,6 +21,14 @@ describe("/api/blackbox/<agreement>/log", () => {
     const none = await (await blackboxLogResponse(AG, isAgreement, async () => ({ segment: null, gap: null }))).json() as { segment: null; gap: string };
     expect(none.segment).toBeNull();
     expect(none.gap).toMatch(/holds no record about this agreement/);
+  });
+
+  it("names the notary the keeper checkpoints on, when both are configured", async () => {
+    expect(notaryFrom({ ACCORD_NOTARY: "notary.accord-v2.testnet", KEEPER_ACCOUNT: "accord-keeper.testnet" })).toEqual({ contract: "notary.accord-v2.testnet", account: "accord-keeper.testnet" });
+    expect(notaryFrom({ ACCORD_NOTARY: "notary.accord-v2.testnet" })).toBeUndefined();
+    const notary = { contract: "notary.accord-v2.testnet", account: "accord-keeper.testnet" };
+    const r = await (await blackboxLogResponse(AG, isAgreement, async () => ({ segment: seg, gap: null }), notary)).json() as { segment: LogSegment };
+    expect(r.segment.notary).toEqual(notary);
   });
 
   it("503s when the store cannot be read", async () => {

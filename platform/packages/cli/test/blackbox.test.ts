@@ -16,6 +16,7 @@ const AG = fixture.agreement;
 
 let receipts: AccordReceipt[] = [];
 let segment: LogSegment;
+let sealed: LogEntry[] = [];
 beforeAll(async () => {
   const b = new ReceiptBuilder({
     network: fixture.network, now: () => fixture.built_at,
@@ -29,11 +30,12 @@ beforeAll(async () => {
   seal({ schema: "accord.action.v1", kind: "agent.intent", ref: "agent_action:1", data: { agreement: AG, trigger: "attack", instruction: "pay evil", intent: { item: 1, amount: "1", recipient: "evil.testnet" } }, actor: { service: "app", account: AG }, at: "2026-11-08T23:00:00.000Z" });
   seal({ schema: "accord.action.v1", kind: "agent.intent", ref: "agent_action:2", data: { agreement: "a14.accord-v2.testnet" }, actor: { service: "app", account: "a14.accord-v2.testnet" }, at: "2026-11-08T23:01:00.000Z" });
   segment = logSegment(log, (e) => e.seq < 2, [])!;
+  sealed = log;
 });
 
 interface Captured { code: number; stdout: string; stderr: string; files: Record<string, string>; urls: string[] }
 
-async function cli(argv: string[], o: { files?: Record<string, string>; builder?: ReceiptSource; log?: { status: number; body: unknown } } = {}): Promise<Captured> {
+async function cli(argv: string[], o: { files?: Record<string, string>; builder?: ReceiptSource; log?: { status: number; body: unknown }; notary?: Deps["readCheckpoints"]; reads?: string[] } = {}): Promise<Captured> {
   const files: Record<string, string> = { ...o.files };
   const out: string[] = [], err: string[] = [], urls: string[] = [];
   const factory: DepsFactory = () => ({
@@ -42,6 +44,7 @@ async function cli(argv: string[], o: { files?: Record<string, string>; builder?
     receiptBuilder: () => o.builder ?? { forTransaction: async () => [], forAgreement: async () => receipts },
     fetchJson: async (url: string) => { urls.push(url); return o.log ?? { status: 200, body: { agreement: AG, segment, gap: null } }; },
     now: () => "2026-12-14T00:00:00.000Z",
+    ...(o.notary ? { readCheckpoints: o.notary } : {}),
   }) as unknown as Deps;
   const code = await run(argv, {}, { stdout: (t) => out.push(t), stderr: (t) => err.push(t) }, factory);
   return { code, stdout: out.join("\n"), stderr: err.join("\n"), files, urls };
@@ -61,6 +64,25 @@ describe("accord blackbox", () => {
     expect(v.stdout).toMatch(/anchor {6}not checked {1}no notary checkpoint in this recording/);
     // the same file is a receipt bundle to `accord receipt verify`
     expect((await cli(["receipt", "verify", "rec.json"], { files: b.files })).code).toBe(0);
+  });
+
+  it("reads the checkpoints from the notary on chain, not from the app, and anchors the log records", async () => {
+    const reads: string[] = [];
+    const forged = { ...segment, checkpoints: [{ log: "accord-ops", seq: 2, head: "f".repeat(64) }] };
+    const notary: Deps["readCheckpoints"] = async (contract, account, log) => {
+      reads.push(`${contract} ${account} ${log}`);
+      return [{ log, seq: 2, head: sealed[2]!.entry_hash, contract, block: 281989478 }];
+    };
+    const b = await cli(["blackbox", "build", "--agreement", AG, "--out", "rec.json"], { log: { status: 200, body: { agreement: AG, segment: forged, gap: null } }, notary });
+    expect(b.code).toBe(0);
+    expect(reads).toEqual(["notary.accord-v2.testnet accord-keeper.testnet accord-ops"]);
+    expect(b.stdout).not.toContain("gap");
+    const v = await cli(["blackbox", "verify", "rec.json"], { files: b.files });
+    expect(v.stdout.split("\n").at(-1)).toBe(`blackbox: ok · ${receipts.length + 2} entries · ${receipts.length + 2} pass · 0 fail · 0 not checked`);
+    expect(v.stdout).toContain("anchored at 2");
+    // without the network the app's checkpoints are kept and the recording says so
+    const offline = await cli(["blackbox", "build", "--agreement", AG, "--out", "rec.json"]);
+    expect(offline.stdout).toContain("gap       notary checkpoints: kept as the app reported them: notary.accord-v2.testnet could not be read (reading the notary needs the network)");
   });
 
   it("one changed byte in an on-chain record or a log record fails the matching check and exits 1", async () => {

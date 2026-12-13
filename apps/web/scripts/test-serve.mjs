@@ -97,6 +97,23 @@ if (existsSync(join(here, "..", "dist", ".well-known", "mcp.json"))) {
   })
 } else console.log("skip /.well-known/mcp.json (no build; run npm run build first)")
 
+if (existsSync(join(here, "..", "dist", "blackbox", "index.html"))) {
+  await test("/blackbox/<agreement> serves the Black Box shell for any agreement; files and other paths stay as they were", async () => {
+    const any = await get("/blackbox/a151.accord-v2.testnet")
+    assert.equal(any.status, 200)
+    assert.match(any.headers["content-type"] || "", /text\/html/)
+    assert.match(any.body, /Black Box/)
+    const example = await get("/blackbox/a153.accord-v2.testnet")
+    assert.equal(example.status, 200)
+    assert.match(example.body, /Replay the recording/)
+    const badge = await get("/blackbox/badge.svg")
+    assert.equal(badge.status, 200)
+    assert.match(badge.headers["content-type"] || "", /svg/)
+    assert.equal((await get("/blackbox/a/b")).status, 404)
+    assert.equal((await get("/blackbox/<script>")).status, 404)
+  })
+} else console.log("skip /blackbox/<agreement> (no build; run npm run build first)")
+
 site.kill("SIGTERM")
 app.close()
 if (failed) { console.log(`${failed} failed`); process.exit(1) }

@@ -105,6 +105,15 @@ Release 9 (`platform/DECISIONS.md` section 44) changes only the agreement code, 
 
 `ok` needs `binding`, `inclusion` and `witnesses` to pass and `signature`, `attestation` and `enclave` not to fail. Not covered: the factory's governance events, OutLayer seed rebinding, NEAR AI's own infrastructure and agents' off-chain configuration have no receipt. The signatures are ed25519 and secp256k1, none post-quantum, and the file is not a `cool.receipt.v2`. Format, every limit and the CooL comparison: [`docs/receipts.md`](docs/receipts.md). Claim 8 in [Claims and their limits](#claims-and-their-limits).
 
+
+## Black Box: a flight recorder for AI agents
+
+Black Box replays everything an agent did in an agreement, in order, from Accord's own sealed records: each on-chain event as a receipt and each of the agent's off-chain records (what it meant to pay, what came back, its decision on each inbox message, the configuration it ran under) from the receipt log. Every entry is checked and reads `pass`, `fail` or `not checked`, never upgraded. One file (`accord.blackbox.v1`) holds the whole recording.
+
+- **In the browser:** open [/blackbox/a153.accord-v2.testnet](https://accordweb-production.up.railway.app/blackbox/a153.accord-v2.testnet). See 33 events from "Room created" to "NEAR withdrawn", with "Refused a payment to halcyon-markets.testnet" (`ERR_PAYEE_MISMATCH`), and `33 entries · 33 pass · 0 fail · 0 not checked`. [/blackbox](https://accordweb-production.up.railway.app/blackbox) records any of the app's agreements live; each page exports the recording and has a static "Recorded by Accord Black Box" badge to show on another site.
+- **From a terminal:** `cd platform && pnpm --filter @accord/cli dev -- blackbox verify "$PWD/../apps/web/public/blackbox/a153.accord-v2.testnet.recording.json"` ends `blackbox: ok · 33 entries · 33 pass · 0 fail · 0 not checked`. Change one byte of a record and that entry fails `binding` and the command exits `1`. Build your own with `blackbox build --agreement <account> --out <file>`.
+
+Agent records are anchored by the keeper's checkpoints on `notary.accord-v2.testnet`, which the recorder reads from NEAR itself; a record sealed after the newest checkpoint reads `not checked` until the next one. A pass does not prove that the receipts' head is NEAR's own (compare it with any node) or that a service sealed everything it did. Format and limits: [`docs/blackbox.md`](docs/blackbox.md).
 ## Testnet proof
 
 Agreement [`a6.accord-v2.testnet`](https://testnet.nearblocks.io/address/a6.accord-v2.testnet) ran the full flow on 8 Nov 2026, on release 3 of factory `accord-v2.testnet`. The Sealed Table negotiation used the real NEAR AI model (`z-ai/glm-5.3-flash`) inside OutLayer's attested enclave: `QUOTE → COUNTER → FINAL → ACCEPT`, `35.50` tUSDC in 3 items. Settlement is a test USDC token (`tusdc.accord-v1.testnet`).

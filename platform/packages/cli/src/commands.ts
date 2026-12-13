@@ -3,7 +3,7 @@
 
 import { FUNDING_SOURCES, NotAnAgreementError, fundingQuotes, guardedPay, isFundingSource, type FundingQuote, type FundingSource, pluralCount, sha256Hex, type AgreementClient, type CreateArgs, type Kind, type Mandate, type Params,
   type PreflightResult, type TxResult, type VerifyReport, formatVerdict, receiptFile, receiptsIn, verifyReceipt,
-  type ReceiptBuilder, type LogCheckpoint, type LogEntry, verifyChain, BLACKBOX_SCHEMA, formatRecording, verifyRecording,
+  type ReceiptBuilder, type LogCheckpoint, type LogEntry, verifyChain, BLACKBOX_SCHEMA, formatRecording, verifyRecording, notaryFor, withCheckpoints,
   type LogSegment, type Recording } from "@accord/sdk";
 import { tender } from "./tender.js";
 import { flagBool, flagInt, flagString, flagStrings, requireFlag, toInt, type ParsedArgs } from "./args.js";
@@ -695,6 +695,16 @@ const blackbox: Handler = async (ctx) => {
     } catch (e) {
       gaps.push({ what: "receipt log", reason: `${url} could not be read: ${(e as Error).message}` });
     }
+    // the checkpoints come from the notary on chain, never from the app's answer
+    const notary = log ? notaryFor(log, network) : null;
+    if (log && notary) {
+      try {
+        if (!ctx.deps.readCheckpoints) throw new Error("reading the notary needs the network");
+        log = withCheckpoints(log, notary, await ctx.deps.readCheckpoints(notary.contract, notary.account, log.log));
+      } catch (e) {
+        gaps.push({ what: "notary checkpoints", reason: `kept as the app reported them: ${notary.contract} could not be read (${(e as Error).message})` });
+      }
+    } else if (log) gaps.push({ what: "notary checkpoints", reason: `kept as the app reported them: no notary is known for ${network}` });
   }
   const recording: Recording = {
     schema: BLACKBOX_SCHEMA, subject: { agreement: id, network }, recorded_at: ctx.deps.now?.() ?? new Date().toISOString(),

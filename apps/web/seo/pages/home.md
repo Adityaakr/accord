@@ -702,6 +702,36 @@ Re-run on release 4 (security-review fixes): [a10](https://testnet.nearblocks.io
 
 [How to start](/join)
 
+Black Box
+
+## A flight recorder for AI agents.
+
+Black Box replays everything an agent did in an Accord agreement, in order, from sealed records, and checks every entry in your browser. One file holds the whole recording, and anyone can check it offline.
+
+Recording [a153.accord-v2.testnet](https://testnet.nearblocks.io/address/a153.accord-v2.testnet)
+
+- 01 Room created 17:31:14 [tx](https://testnet.nearblocks.io/txns/8meZp8cuGf4pu9HQCEA19HUntQdvz7PP1E52fiLv2dwN) recorded
+
+- 02 Terms proposed by the Sealed Table 17:32:08 32.00 tUSDC · 3 items [tx](https://testnet.nearblocks.io/txns/Fju89ncGdpncb7NgJHa6PNekHxx47R2kQYebim6rvK42) recorded
+
+- 03 Agent key installed 17:32:46 [tx](https://testnet.nearblocks.io/txns/QbXdjXpiWgqu1udLT5ZabvPTaGYDAsoR6VqGaYxfxui) recorded
+
+- 04 Agent paid item 1 17:33:17 11.00 tUSDC [tx](https://testnet.nearblocks.io/txns/ExURhrofwCkjr1zDzWDMpzMBdTa39PcR5N76TN13cipd) recorded
+
+- 05 Redirected payment refused 17:34:11 ERR_PAYEE_MISMATCH [tx](https://testnet.nearblocks.io/txns/BgPhxGZUQhYgJD7os4bpQPY3FWs48vjyR7Rs4haNtJUV) recorded
+
+- 06 Agent key revoked 17:34:24 [tx](https://testnet.nearblocks.io/txns/GqWMqrxiaZiCTbmKtB48QbCLtQW5GpB4weKxsbnRfjni) recorded
+
+- 07 Settled 17:34:45 32.00 tUSDC paid [tx](https://testnet.nearblocks.io/txns/GNTN3iYG5DnyRcRr5UgxS42Zecxc2bazF2SrQcGYpYfe) recorded
+
+7 of its 33 on-chain events, 13 Dec 2026 (UTC). The redirected payment was refused by the contract, then the buyer revoked the agent's key.
+
+runs in this browser, nothing is sent
+
+[Replay the recording](/blackbox/a153.accord-v2.testnet) [Open Black Box](/blackbox) [Verify an agreement](/verify)
+
+A pass proves each event is in a NEAR block approved by the producers its receipt names, and each agent record is unchanged since it was sealed. It does not prove a service sealed everything it did. Agent records are anchored by checkpoints on notary.accord-v2.testnet; one sealed after the newest checkpoint reads not checked until the next.
+
 > Illustrative: the demonstration agent's inbox. A message with new bank details and an urgent invoice are both refused by the contract with their reasons; the scheduled payment to the authorised recipient goes through.
 
 ## Live attack room: try to move the money.

@@ -75,7 +75,7 @@ function rpc(method: string, params: Json, outer?: AbortSignal): Promise<Json> {
 
 const b64 = (o: unknown) => btoa(JSON.stringify(o))
 
-async function view<T>(account: string, method: string, args: unknown, signal?: AbortSignal): Promise<T> {
+export async function view<T>(account: string, method: string, args: unknown, signal?: AbortSignal): Promise<T> {
   const res = await rpc("query", { request_type: "call_function", finality: "final", account_id: account, method_name: method, args_base64: b64(args) }, signal)
   const bytes = res.result as number[]
   return JSON.parse(new TextDecoder().decode(new Uint8Array(bytes))) as T

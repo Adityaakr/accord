@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { KeyPair } from "near-api-js";
 import {
-  BLACKBOX_SCHEMA, formatRecording, logSegment, recordingSummary, verifyRecording, type Recording,
+  BLACKBOX_SCHEMA, NOTARIES, formatRecording, logSegment, notaryFor, recordingSummary, verifyRecording, withCheckpoints, type Recording,
 } from "../src/blackbox.js";
 import { chainEntry, sealRecord, type ActionRecord, type ChangeRecord, type LogEntry, type LogRecord } from "../src/receiptlog.js";
 import { receiptKey } from "../src/receiptkey.js";
@@ -76,6 +76,20 @@ describe("verifyRecording", () => {
     const all = verifyRecording(recording({ checkpoints: [{ seq: 5, head: log[5]!.entry_hash }] }));
     expect(all.status).toBe("pass");
     expect(all.counts).toEqual({ pass: 4, fail: 0, not_checked: 0 });
+  });
+
+  it("anchors against checkpoints read from the notary, replacing the ones the slice came with", () => {
+    const f = recording({ checkpoints: [{ seq: 5, head: "f".repeat(64) }] });
+    expect(verifyRecording(f).status).toBe("fail"); // a head the log does not reach: rewritten, or a forged checkpoint
+    const notary = notaryFor(f.log!, "testnet")!;
+    expect(notary).toEqual(NOTARIES.testnet);
+    expect(notaryFor({ ...f.log!, notary: { contract: "n.test", account: "k.test" } }, "testnet")).toEqual({ contract: "n.test", account: "k.test" });
+    const onChain = [{ log: "accord-ops", seq: 5, head: log[5]!.entry_hash, block: 7 }, { log: "other", seq: 1, head: "0".repeat(64) }];
+    const read = withCheckpoints(f.log!, notary, onChain);
+    expect(read.checkpoints).toEqual([{ log: "accord-ops", seq: 5, head: log[5]!.entry_hash, block: 7, contract: "notary.accord-v2.testnet" }]);
+    const r = verifyRecording({ ...f, log: read });
+    expect(r.counts).toEqual({ pass: 4, fail: 0, not_checked: 0 });
+    expect(r.entries.find((e) => e.source === "log")!.checks.find((c) => c.name === "anchor")!.detail).toBe("reaches the notary checkpoint at 5 on notary.accord-v2.testnet in block 7");
   });
 
   it("an edited on-chain record fails its receipt's binding", () => {

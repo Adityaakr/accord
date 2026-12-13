@@ -1,5 +1,7 @@
 import { useRef, useState, type DragEvent } from "react"
 import type { ReceiptStatus } from "@accord/sdk/receipt"
+import { Link } from "react-router-dom"
+import { Arrow } from "../components/Arrow"
 import { QuietLink } from "../components/QuietLink"
 import { CopyButton } from "../components/CopyButton"
 import { LINKS } from "../content/links"
@@ -82,7 +84,7 @@ export function VerifyReceipt() {
         />
         <span className={styles.dropTitle}>Drop a receipt file, or choose one</span>
         <span className={styles.dropNote}>
-          One event of an agreement as an <span className="mono">accord.receipt.v1</span> file, from <span className="mono">accord receipt build</span> or a deal room&apos;s Receipts tab.
+          One event of an agreement as an <span className="mono">accord.receipt.v1</span> file, from <span className="mono">accord receipt build</span> or a deal room&apos;s Receipts tab, or a whole Black Box recording.
         </span>
       </label>
       <p className={`${styles.picks} ${styles.receiptPicks}`}>
@@ -97,6 +99,13 @@ export function VerifyReceipt() {
       {busy ? <p className={`${tl.note} ${styles.receiptNote}`} aria-live="polite"><span className={tl.shimmer}>checking</span> <span className="mono">{name}</span></p> : null}
       {result && !result.ok ? (
         <p className={`${tl.note} ${styles.receiptNote} ${tl.bad}`} role="alert"><span className="mono">{name}</span>: {result.error}</p>
+      ) : null}
+      {result?.ok && result.recording ? (
+        <p className={`${tl.note} ${styles.receiptNote}`} role="status">
+          A Black Box recording of <span className="mono">{result.recording.agreement}</span>: its <span className="mono">{result.receipts.length}</span> on-chain receipts are checked below.
+          {result.recording.logRecords ? <> Its <span className="mono">{result.recording.logRecords}</span> agent records are checked with them on its replay page.</> : null}{" "}
+          <Link to={`/blackbox/${result.recording.agreement}`} className={tl.noteLink}>Replay it in order<Arrow /></Link>
+        </p>
       ) : null}
       {result?.ok ? result.receipts.map((r, i) => <ReceiptVerdictRows key={`${r.verdict.binding_hash}:${i}`} r={r} />) : null}
 

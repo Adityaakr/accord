@@ -46,7 +46,25 @@ export interface LogSegment {
   links: LogLink[];
   entries: LogEntry[];
   checkpoints: LogCheckpoint[];
+  /** Where the log's head is checkpointed: the notary contract and the account that checkpoints this log. A recorder
+   *  reads `checkpoints` from there on chain (the app's word is not taken for them). */
+  notary?: { contract: string; account: string };
 }
+
+/** The notary each network's hosted log is checkpointed on (contracts/notary; the keeper's account checkpoints it). */
+export const NOTARIES: Partial<Record<Network, { contract: string; account: string }>> = {
+  testnet: { contract: "notary.accord-v2.testnet", account: "accord-keeper.testnet" },
+};
+
+/** Where to read a slice's checkpoints: the slice's own `notary`, else the network's hosted notary. */
+export const notaryFor = (seg: LogSegment, network: Network): { contract: string; account: string } | null => {
+  const n = seg.notary;
+  return n && typeof n.contract === "string" && typeof n.account === "string" ? n : (NOTARIES[network] ?? null);
+};
+
+/** The slice with its checkpoints replaced by those read from the notary on chain (for its own log only). */
+export const withCheckpoints = (seg: LogSegment, notary: { contract: string; account: string }, onChain: readonly LogCheckpoint[]): LogSegment =>
+  ({ ...seg, notary, checkpoints: onChain.filter((c) => c.log === seg.log).map((c) => ({ ...c, contract: c.contract ?? notary.contract })) });
 
 export interface Recording {
   schema: typeof BLACKBOX_SCHEMA;
@@ -83,6 +101,9 @@ export interface BlackboxEntry {
   checks: BlackboxCheck[];
   /** The head a chain receipt's proofs lead to: compare its hash with any NEAR node to trust the receipt. */
   head: { height: number; hash: string; producers_hash: string } | null;
+  /** A negotiation's model attestation: the model, and whether the raw report is carried (and checked against the
+   *  sha256 the enclave signed) or only its sha256 is. Null where no model ran. */
+  attestation: { model: string; report: "carried" | "sha256 only"; evidence_sha256?: string } | null;
   /** The record itself, for the page to show what it says. */
   record: unknown;
 }
@@ -99,7 +120,7 @@ export interface BlackboxReport {
   log: {
     name: string; from: number; head_seq: number; head: string; entries: number;
     /** The newest notary checkpoint the slice reaches, if any. */
-    anchored: { seq: number; head: string; tx?: string; contract?: string } | null;
+    anchored: { seq: number; head: string; tx?: string; contract?: string; block?: number } | null;
     checkpoints: number;
   } | null;
   /** Problems with the file itself (not with one entry). */
@@ -128,6 +149,17 @@ function receiptTime(r: AccordReceipt): string | null {
 }
 
 /** One on-chain receipt as a Black Box entry: the seven domains, with `absent` read as `not checked`. */
+/** Release 8 and later: the sha256 of the run's evidence file (accord.evidence.v1) as the signed output binds it. */
+function evidenceOf(r: AccordReceipt): { evidence_sha256?: string } {
+  try {
+    const out: unknown = typeof r.evidence?.job_output === "string" ? JSON.parse(r.evidence.job_output) : null;
+    const sha = isObj(out) && isObj(out.model) ? out.model.evidence_sha256 : undefined;
+    return typeof sha === "string" && /^[0-9a-f]{64}$/.test(sha) ? { evidence_sha256: sha } : {};
+  } catch {
+    return {};
+  }
+}
+
 export function checkChainReceipt(r: AccordReceipt, subject: Recording["subject"], opts: VerifyReceiptOptions = {}): BlackboxEntry {
   const v: ReceiptVerdict = verifyReceipt(r, opts);
   const checks: BlackboxCheck[] = v.domains.map((d) => ({ name: d.name, status: STATUS[d.status], detail: d.detail }));
@@ -156,6 +188,7 @@ export function checkChainReceipt(r: AccordReceipt, subject: Recording["subject"
     reason: failed ? `${failed.name}: ${failed.detail}` : status === "pass" ? "" : required ? `${required.name}: ${required.detail}` : "",
     checks,
     head: v.head,
+    attestation: isObj(r?.attestation) ? { model: String(r.attestation.model ?? ""), report: typeof r.attestation.report === "string" && r.attestation.report ? "carried" : "sha256 only", ...evidenceOf(r) } : null,
     record: rec,
   };
 }
@@ -215,7 +248,7 @@ export function checkLogSegment(seg: LogSegment, subject: Recording["subject"]):
   for (const c of cps) {
     if (!isObj(c) || c.log !== seg.log || !Number.isInteger(c.seq)) { problems.push("a checkpoint is malformed or for another log"); continue; }
     if (c.seq < seg.from || c.seq > headSeq) continue; // outside the slice: nothing here to compare it with
-    if (hashAt(c.seq) === c.head) anchored = { seq: c.seq, head: c.head, ...(c.tx ? { tx: c.tx } : {}), ...(c.contract ? { contract: c.contract } : {}) };
+    if (hashAt(c.seq) === c.head) anchored = { seq: c.seq, head: c.head, ...(c.tx ? { tx: c.tx } : {}), ...(c.contract ? { contract: c.contract } : {}), ...(typeof c.block === "number" ? { block: c.block } : {}) };
     else broken.push(c.seq);
   }
 
@@ -263,7 +296,7 @@ export function checkLogSegment(seg: LogSegment, subject: Recording["subject"]):
 
     const cut = broken.find((b) => b >= seq);
     if (cut !== undefined) checks.push({ name: "anchor", status: "fail", detail: `the chain does not reach the notary's checkpoint at ${cut}: the log was rewritten` });
-    else if (anchored && anchored.seq >= seq) checks.push({ name: "anchor", status: "pass", detail: `reaches the notary checkpoint at ${anchored.seq}${anchored.tx ? ` (tx ${short(anchored.tx)})` : ""}${anchored.contract ? ` on ${anchored.contract}` : ""}` });
+    else if (anchored && anchored.seq >= seq) checks.push({ name: "anchor", status: "pass", detail: `reaches the notary checkpoint at ${anchored.seq}${anchored.tx ? ` (tx ${short(anchored.tx)})` : ""}${anchored.contract ? ` on ${anchored.contract}` : ""}${anchored.block !== undefined ? ` in block ${anchored.block}` : ""}` });
     else checks.push({ name: "anchor", status: "not checked", detail: cps.length ? `no notary checkpoint at or after entry ${seq} yet: until one is written, whoever keeps the log could rewrite it` : "no notary checkpoint in this recording: until one is written, whoever keeps the log could rewrite it" });
 
     const about = aboutOf(record, subject.agreement);
@@ -286,6 +319,7 @@ export function checkLogSegment(seg: LogSegment, subject: Recording["subject"]):
       reason: failed ? `${failed.name}: ${failed.detail}` : pending ? `${pending.name}: ${pending.detail}` : "",
       checks,
       head: null,
+      attestation: null,
       record,
     };
   });
@@ -379,7 +413,8 @@ export function formatRecording(r: BlackboxReport): string[] {
   r.entries.forEach((e, i) => {
     const where = e.source === "chain" ? `block ${e.position ?? "?"}` : `log ${e.position ?? "?"}`;
     out.push(`  ${String(i + 1).padStart(3, "0")} ${e.status.padEnd(12)}${e.source.padEnd(6)}${e.what} · ${e.ref} · ${where}${e.tx ? ` · tx ${e.tx}` : ""}`);
-    for (const c of e.checks) if (c.status !== "pass") out.push(`        ${c.name.padEnd(12)}${c.status.padEnd(12)}${c.detail}`);
+    // a passing entry prints nothing more; any other prints every check that did not pass
+    if (e.status !== "pass") for (const c of e.checks) if (c.status !== "pass") out.push(`        ${c.name.padEnd(12)}${c.status.padEnd(12)}${c.detail}`);
   });
   if (r.log) {
     out.push(`  log       ${r.log.name} · entries ${r.log.from}..${r.log.head_seq} · head ${r.log.head.slice(0, 16)}… · ${r.log.anchored ? `anchored at ${r.log.anchored.seq}` : "no notary checkpoint reached"}`);

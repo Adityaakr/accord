@@ -213,6 +213,9 @@ const server = createServer((req, res) => {
   const wantsMd = /text\/markdown/.test(req.headers.accept || "") && !extname(pathOnly)
   let f = (wantsMd && fileFor(pathOnly === "/" ? "/index.md" : `${pathOnly}.md`)) || fileFor(req.url || "/")
   let status = 200
+  /* /blackbox/<agreement>: one page for any agreement id, rendered in the browser from the /blackbox shell (only the
+     example is pre-rendered) */
+  if (!f && /^\/blackbox\/[a-z0-9._-]{2,64}\/?$/.test(pathOnly)) f = fileFor("/blackbox/index.html")
   // Every public route is pre-rendered to its own index.html. Anything else is a real 404: the app shell from
   // 404.html (React shows the not-found page, and it is marked noindex), so crawlers never index soft 404s.
   if (!f) {

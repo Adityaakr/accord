@@ -25,6 +25,7 @@ const BUILD: Item[] = [
   ...(LINKS.contractId ? [{ key: "contract", label: "Testnet contract", href: `https://testnet.nearblocks.io/address/${LINKS.contractId}`, external: true }] : []),
   { key: "record", label: "Record page", href: LINKS.record },
   { key: "verify", label: "Verify an agreement", href: LINKS.verify },
+  { key: "blackbox", label: "Black Box", href: LINKS.blackbox },
   { key: "join", label: "How to start", href: LINKS.join },
   { key: "testnet", label: "Live on testnet", href: LINKS.testnet },
 ]

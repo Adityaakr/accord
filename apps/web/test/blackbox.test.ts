@@ -1,0 +1,131 @@
+// /blackbox (src/lib/blackboxCheck.ts): the recording this site serves (a153, built from testnet with `accord blackbox
+// build`) checked as the browser checks it, one changed byte failing its entry, and a live recording assembled from
+// stand-in app answers (no network) where a part that cannot be read becomes a gap, never a pass.
+import { describe, expect, it } from "vitest"
+import a153 from "../public/blackbox/a153.accord-v2.testnet.recording.json?raw"
+import a6 from "../public/receipts/a6-negotiation.receipt.json?raw"
+import { checkRecordingText, recordLive, recordingJson, type LiveProgress, type ReadNotary } from "../src/lib/blackboxCheck"
+import { logSegment } from "@accord/sdk/blackbox"
+import { chainEntry, sealRecord, type LogEntry } from "../../../platform/packages/sdk/src/receiptlog"
+import { checkReceiptText } from "../src/lib/receiptCheck"
+import { badgeMarkdown, badgeSnippet, BLACKBOX_EXAMPLE, EXAMPLE_ROWS } from "../src/content/blackbox"
+import { countsLine, entryLabel } from "../src/lib/blackboxView"
+
+describe("the recording this site serves", () => {
+  const c = checkRecordingText(a153)
+  if (!c.ok) throw new Error(c.error)
+
+  it("checks every one of a153's events as a pass, in time order", () => {
+    expect(c.report.agreement).toBe(BLACKBOX_EXAMPLE.agreement)
+    expect(c.report.entries).toHaveLength(BLACKBOX_EXAMPLE.events)
+    expect(countsLine(c.report.counts)).toBe("33 pass · 0 fail · 0 not checked")
+    expect(c.report.entries[0]!.what).toBe("agreement_created")
+    expect(c.report.entries.at(-1)!.what).toBe("near_withdrawn")
+    const at = c.report.entries.map((e) => e.at!)
+    expect([...at].sort()).toEqual(at)
+    expect(c.report.entries.map(entryLabel)).toContain("Refused a payment to halcyon-markets.testnet")
+  })
+
+  it("holds every event the home page shows, with the same transaction", () => {
+    for (const row of EXAMPLE_ROWS) expect(c.report.entries.some((e) => e.what === row.event && e.tx === row.tx), row.event).toBe(true)
+  })
+
+  it("fails the entry whose record changes by one byte, and only that entry", () => {
+    const i = a153.indexOf('"code":"ERR_PAYEE_MISMATCH"')
+    expect(i).toBeGreaterThan(0)
+    const bad = checkRecordingText(`${a153.slice(0, i)}"code":"ERR_PAYEE_MISMATCX"${a153.slice(i + 27)}`)
+    if (!bad.ok) throw new Error(bad.error)
+    expect(bad.report.ok).toBe(false)
+    expect(bad.report.counts).toEqual({ pass: 32, fail: 1, not_checked: 0 })
+    const f = bad.report.entries.find((e) => e.status === "fail")!
+    expect(f.what).toBe("act_refused")
+    expect(f.checks.find((k) => k.name === "binding")!.status).toBe("fail")
+  })
+
+  it("exports exactly the file that was checked, and /verify reads it as a recording", () => {
+    const again = checkRecordingText(recordingJson(c.recording))
+    expect(again.ok && again.report.counts).toEqual(c.report.counts)
+    const v = checkReceiptText(a153)
+    expect(v.ok && v.recording).toEqual({ agreement: BLACKBOX_EXAMPLE.agreement, logRecords: 0 })
+    expect(v.ok && v.receipts.every((r) => r.verdict.ok)).toBe(true)
+  })
+
+  it("refuses a file that is not a recording", () => {
+    expect(checkRecordingText("nope")).toEqual({ ok: false, error: "The file is not JSON." })
+    expect(checkRecordingText(a6)).toMatchObject({ ok: false })
+  })
+})
+
+describe("a live recording", () => {
+  const receipt = JSON.parse(a6) as { record: { agreement: string; chain: { tx_hash: string } } }
+  const agreement = receipt.record.agreement
+  const tx = receipt.record.chain.tx_hash
+
+  it("asks the app for the transactions, the log slice and one receipt per transaction, and checks each", async () => {
+    const urls: string[] = []
+    const answers: Record<string, { status: number; body: unknown }> = {
+      [`/app/api/agreements/${agreement}/activity`]: { status: 200, body: { complete: true, entries: [{ tx, at: 2 }, { tx: "MissingTx", at: 3 }, { tx, at: 2 }] } },
+      [`/app/api/blackbox/${agreement}/log`]: { status: 404, body: null },
+      [`/app/api/receipt/${agreement}/${tx}`]: { status: 200, body: JSON.parse(a6) },
+      [`/app/api/receipt/${agreement}/MissingTx`]: { status: 404, body: { error: "none" } },
+    }
+    const seen: LiveProgress[] = []
+    const done = await recordLive(agreement, "/app/", (p) => seen.push(p), new AbortController().signal, async (url) => {
+      urls.push(url)
+      const a = answers[url] ?? { status: 500, body: null }
+      return { ...a, retryAfter: null }
+    }, () => "2026-12-14T00:00:00.000Z")
+    expect(urls).toEqual([
+      `/app/api/agreements/${agreement}/activity`, `/app/api/blackbox/${agreement}/log`,
+      `/app/api/receipt/${agreement}/${tx}`, `/app/api/receipt/${agreement}/MissingTx`,
+    ])
+    expect(done.finished).toBe(true)
+    expect(done.total).toBe(2)
+    expect(done.report.counts).toEqual({ pass: 1, fail: 0, not_checked: 0 })
+    expect(done.recording.gaps.map((g) => g.what)).toEqual(["receipt log", "transaction MissingTx"])
+    expect(done.recording.gaps[0]!.reason).toBe("this app does not serve the receipt log's slice yet")
+    expect(seen.length).toBeGreaterThan(1)
+    // the recording assembled live checks the same, whole, as a file
+    const file = checkRecordingText(recordingJson(done.recording))
+    expect(file.ok && file.report.counts).toEqual(done.report.counts)
+  })
+
+  it("reads the log's checkpoints from the notary on NEAR, not from the app, and anchors the agent's records", async () => {
+    const log: LogEntry[] = []
+    const seal = (r: Parameters<typeof sealRecord>[0]) => log.push(chainEntry("accord-ops", log.at(-1) ?? null, sealRecord(r)))
+    seal({ schema: "accord.change.v1", kind: "params", ref: "service:agent#config", before_hash: null, after_hash: "ab".repeat(32), after: { planner: "literal" }, actor: { service: "agent" }, at: "2026-12-13T18:50:00.000Z" })
+    seal({ schema: "accord.action.v1", kind: "agent.intent", ref: "agent_action:1", data: { agreement, intent: { item: 1 } }, actor: { service: "app", account: agreement }, at: "2026-12-13T19:00:00.000Z" })
+    const forged = { ...logSegment(log, () => true, [])!, checkpoints: [{ log: "accord-ops", seq: 1, head: "f".repeat(64) }] }
+    const reads: string[] = []
+    const notary: ReadNotary = async (contract, account, name) => {
+      reads.push(`${contract} ${account} ${name}`)
+      return [{ log: name, seq: 1, head: log[1]!.entry_hash, contract, block: 281989478 }]
+    }
+    const answers: Record<string, { status: number; body: unknown }> = {
+      [`/app/api/agreements/${agreement}/activity`]: { status: 200, body: { complete: true, entries: [] } },
+      [`/app/api/blackbox/${agreement}/log`]: { status: 200, body: { agreement, segment: forged, gap: null } },
+    }
+    const done = await recordLive(agreement, "/app", () => undefined, new AbortController().signal, async (url) => ({ ...(answers[url] ?? { status: 500, body: null }), retryAfter: null }), () => "2026-12-14T00:00:00.000Z", notary)
+    expect(reads).toEqual(["notary.accord-v2.testnet accord-keeper.testnet accord-ops"])
+    expect(done.report.counts).toEqual({ pass: 2, fail: 0, not_checked: 0 })
+    expect(done.report.log?.anchored).toMatchObject({ seq: 1, contract: "notary.accord-v2.testnet", block: 281989478 })
+    // NEAR unreachable: the app's checkpoint is kept, it fails to match, and the recording says where it came from
+    const down = await recordLive(agreement, "/app", () => undefined, new AbortController().signal, async (url) => ({ ...(answers[url] ?? { status: 500, body: null }), retryAfter: null }), undefined, async () => { throw new Error("rpc down") })
+    expect(down.recording.gaps).toContainEqual({ what: "notary checkpoints", reason: "kept as the app reported them: notary.accord-v2.testnet could not be read from NEAR testnet" })
+    expect(down.report.counts.fail).toBe(2)
+  })
+
+  it("says why when the app does not know the agreement", async () => {
+    await expect(recordLive("x.testnet", "/app", () => undefined, new AbortController().signal, async () => ({ status: 400, body: { error: "not an agreement" }, retryAfter: null })))
+      .rejects.toThrow("x.testnet is not an agreement of this app's factories.")
+  })
+})
+
+describe("the badge", () => {
+  it("links to the agreement's recording and never claims a result", () => {
+    const html = badgeSnippet("https://example.org", BLACKBOX_EXAMPLE.agreement)
+    expect(html).toBe(`<a href="https://example.org/blackbox/${BLACKBOX_EXAMPLE.agreement}" title="Replay and check this agent's recording"><img src="https://example.org/blackbox/badge.svg" alt="Recorded by Accord Black Box" width="232" height="28"></a>`)
+    expect(badgeMarkdown("https://example.org", "a1.testnet")).toBe("[![Recorded by Accord Black Box](https://example.org/blackbox/badge.svg)](https://example.org/blackbox/a1.testnet)")
+    expect(html).not.toMatch(/pass|verified|ok/i)
+  })
+})

@@ -1,0 +1,8 @@
+{
+  "title": "Accord Black Box: a flight recorder for AI agents",
+  "description": "Replay everything an AI agent did in an Accord agreement, in order, from sealed records: each on-chain event as a receipt and each agent record from a hash-chained log, checked in your browser. Export the recording and check it offline.",
+  "ld": [
+    "{\"@context\":\"https://schema.org\",\"@type\":\"Organization\",\"name\":\"Accord\",\"url\":\"/\",\"description\":\"The private deal room and control plane for agent-to-agent commerce.\"}",
+    "{\"@context\":\"https://schema.org\",\"@type\":\"SoftwareApplication\",\"name\":\"Accord\",\"applicationCategory\":\"BusinessApplication\",\"operatingSystem\":\"Web\",\"description\":\"Accord turns private negotiations between agents into enforceable payment rules. Both companies approve the terms, and a NEAR contract enforces who pays, who receives, how much and on what evidence.\"}"
+  ]
+}

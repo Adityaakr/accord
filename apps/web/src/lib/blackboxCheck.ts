@@ -1,0 +1,195 @@
+import {
+  BLACKBOX_SCHEMA, checkChainReceipt, checkLogSegment, isRecording, notaryFor, summarise, verifyRecording, withCheckpoints,
+  type BlackboxEntry, type BlackboxReport, type LogSegment, type Recording,
+} from "@accord/sdk/blackbox"
+import { view } from "./nearVerify"
+import type { AccordReceipt } from "@accord/sdk/receipt"
+
+export type { BlackboxEntry, BlackboxReport, Recording }
+
+/* /blackbox's recorder and checker, loaded only when a recording is opened (it carries the SDK's verifiers and their
+   curves). Two ways in: a recording file (this site's sample or one the visitor drops), checked whole with
+   `verifyRecording`; or a live recording of any agreement of this app's factories, assembled in this browser from
+   the app's public, keyless routes (the agreement's transactions, then one accord.receipt.v1 per transaction, then
+   the receipt log's slice) and checked entry by entry as each part arrives, with the same code `accord blackbox
+   verify` runs. Nothing is uploaded; the export is the exact file that was checked. */
+
+/** No recording comes near this: a153's 33 events are about 0.8 MB. Larger files are refused unread. */
+export const MAX_RECORDING_BYTES = 40 * 1024 * 1024
+
+export type FileResult = { ok: true; recording: Recording; report: BlackboxReport } | { ok: false; error: string }
+
+export function checkRecordingText(text: string): FileResult {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return { ok: false, error: "The file is not JSON." }
+  }
+  if (!isRecording(parsed)) return { ok: false, error: `The file is not a Black Box recording (${BLACKBOX_SCHEMA}). A single receipt is checked on /verify.` }
+  return { ok: true, recording: parsed, report: verifyRecording(parsed) }
+}
+
+export async function checkRecordingFile(file: Blob): Promise<FileResult> {
+  if (file.size > MAX_RECORDING_BYTES) return { ok: false, error: "The file is larger than 40 MB, which no recording is." }
+  return checkRecordingText(await file.text())
+}
+
+/** The recording as a file to download: exactly what was checked. */
+export const recordingJson = (r: Recording): string => `${JSON.stringify(r)}\n`
+
+export interface LiveProgress {
+  /** Transactions read so far, of all the agreement's transactions with an Accord event. */
+  done: number
+  total: number
+  recording: Recording
+  report: BlackboxReport
+  finished: boolean
+}
+
+type Get = (url: string, signal: AbortSignal) => Promise<{ status: number; body: unknown; retryAfter: number | null }>
+
+const defaultGet: Get = async (url, signal) => {
+  const r = await fetch(url, { signal, headers: { accept: "application/json" } })
+  return { status: r.status, body: await r.json().catch(() => null), retryAfter: Number(r.headers.get("retry-after")) || null }
+}
+
+const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((res, rej) => {
+  const t = setTimeout(res, ms)
+  signal.addEventListener("abort", () => { clearTimeout(t); rej(new DOMException("aborted", "AbortError")) }, { once: true })
+})
+
+/** GET with a few patient retries while the app or its RPC says it is busy (429, 503). */
+async function getPatiently(get: Get, url: string, signal: AbortSignal, tries = 4): Promise<{ status: number; body: unknown }> {
+  let last: { status: number; body: unknown } = { status: 0, body: null }
+  for (let i = 0; i < tries; i++) {
+    try {
+      const r = await get(url, signal)
+      last = r
+      if (r.status !== 429 && r.status !== 503) return r
+      await sleep(Math.min(20, r.retryAfter ?? 4 * (i + 1)) * 1000, signal)
+    } catch (e) {
+      if ((e as Error).name === "AbortError") throw e
+      last = { status: 0, body: null }
+      await sleep(3000 * (i + 1), signal)
+    }
+  }
+  return last
+}
+
+const errorOf = (body: unknown): string => {
+  const e = (body as { error?: unknown } | null)?.error
+  return typeof e === "string" ? e : ""
+}
+
+/**
+ * Records `agreement` live from the app at `app` (this site's /app) and checks it as it goes. Calls `onProgress` after
+ * each part; resolves with the finished recording. What could not be read becomes a gap with its reason, never a pass.
+ */
+type LogCheckpoint = LogSegment["checkpoints"][number]
+
+/** Every head `account` checkpointed for `log` on the notary contract, oldest first: view calls to NEAR testnet from
+ *  this browser (the app's answer is not taken for them). */
+export type ReadNotary = (contract: string, account: string, log: string, signal: AbortSignal) => Promise<LogCheckpoint[]>
+const NOTARY_PAGE = 100
+export const readNotary: ReadNotary = async (contract, account, log, signal) => {
+  const out: LogCheckpoint[] = []
+  for (let from = 0; ;) {
+    const page = await view<{ seq: number; head: string; block: number }[]>(contract, "get_checkpoints", { account, log, from_seq: from, limit: NOTARY_PAGE }, signal)
+    out.push(...page.map((c) => ({ log, seq: c.seq, head: c.head, contract, block: c.block })))
+    if (page.length < NOTARY_PAGE) return out
+    from = page[page.length - 1]!.seq + 1
+  }
+}
+
+export async function recordLive(agreement: string, app: string, onProgress: (p: LiveProgress) => void, signal: AbortSignal, get: Get = defaultGet, now = () => new Date().toISOString(), notary: ReadNotary = readNotary): Promise<LiveProgress> {
+  const recording: Recording = { schema: BLACKBOX_SCHEMA, subject: { agreement, network: agreement.endsWith(".testnet") ? "testnet" : "mainnet" }, recorded_at: now(), receipts: [], log: null, gaps: [] }
+  const checked = new Map<string, BlackboxEntry>()
+  let logEntries: BlackboxEntry[] = []
+  let logSummary: BlackboxReport["log"] = null
+  let logProblems: string[] = []
+  const report = (): BlackboxReport => {
+    const entries = [...checked.values(), ...logEntries].sort((a, b) => (a.at && b.at && a.at !== b.at ? (a.at < b.at ? -1 : 1) : a.source === b.source ? (a.position ?? 0) - (b.position ?? 0) : a.source === "chain" ? -1 : 1))
+    const { counts, status } = summarise(entries)
+    return {
+      ok: logProblems.length === 0 && counts.fail === 0 && entries.length > 0, status: logProblems.length ? "fail" : status,
+      agreement, network: recording.subject.network, entries, counts, log: logSummary, problems: logProblems,
+      unchecked: ["recorded_at and gaps are the recorder's own notes: no check covers them"], gaps: recording.gaps,
+    }
+  }
+  let done = 0
+  let total = 0
+  const emit = (finished = false): LiveProgress => {
+    const p = { done, total, recording: { ...recording, receipts: [...recording.receipts], gaps: [...recording.gaps] }, report: report(), finished }
+    onProgress(p)
+    return p
+  }
+
+  const base = app.replace(/\/+$/, "")
+  const id = encodeURIComponent(agreement)
+  const activity = await getPatiently(get, `${base}/api/agreements/${id}/activity`, signal)
+  if (activity.status !== 200) {
+    const why = errorOf(activity.body)
+    throw new Error(activity.status === 400 ? `${agreement} is not an agreement of this app's factories.` : `The app could not list ${agreement}'s transactions${why ? `: ${why}` : ""}.`)
+  }
+  const a = activity.body as { entries?: { tx?: string; at?: number }[] | null; complete?: boolean } | null
+  // one request per transaction: the receipt route answers every Accord event of the agreement in it (a payment and
+  // its settlement share one), oldest first
+  const txs = [...new Map((a?.entries ?? []).filter((e) => typeof e.tx === "string").map((e) => [e.tx!, e.at ?? 0])).entries()].sort((x, y) => x[1] - y[1]).map(([tx]) => tx)
+  total = txs.length
+  if (a && a.complete === false) recording.gaps.push({ what: "older events", reason: "the transactions API had not returned the agreement's whole history when this was recorded" })
+
+  // the receipt log's slice first: one request, and it shows the agent's records while the receipts arrive
+  const log = await getPatiently(get, `${base}/api/blackbox/${id}/log`, signal)
+  if (log.status === 200) {
+    const b = log.body as { segment?: LogSegment | null; gap?: string | null } | null
+    if (b?.segment) {
+      // the checkpoints are read from the notary contract on NEAR, replacing the ones in the app's answer
+      let seg = b.segment
+      const where = notaryFor(seg, recording.subject.network)
+      if (where) {
+        try {
+          seg = withCheckpoints(seg, where, await notary(where.contract, where.account, seg.log, signal))
+        } catch (e) {
+          if (signal.aborted) throw e
+          recording.gaps.push({ what: "notary checkpoints", reason: `kept as the app reported them: ${where.contract} could not be read from NEAR testnet` })
+        }
+      } else recording.gaps.push({ what: "notary checkpoints", reason: `kept as the app reported them: no notary is known for ${recording.subject.network}` })
+      recording.log = seg
+      const s = checkLogSegment(seg, recording.subject)
+      logEntries = s.entries
+      logSummary = s.summary
+      logProblems = s.problems
+    }
+    if (b?.gap) recording.gaps.push({ what: "receipt log", reason: b.gap })
+  } else {
+    recording.gaps.push({ what: "receipt log", reason: log.status === 404 ? "this app does not serve the receipt log's slice yet" : `the app answered ${log.status || "nothing"}${errorOf(log.body) ? `: ${errorOf(log.body)}` : ""}` })
+  }
+  emit()
+
+  let next = 0
+  const worker = async () => {
+    while (next < txs.length) {
+      const tx = txs[next++]!
+      const r = await getPatiently(get, `${base}/api/receipt/${id}/${tx}`, signal)
+      if (r.status === 200) {
+        const body = r.body as { schema?: string; receipts?: AccordReceipt[] } | null
+        const list = body?.schema === "accord.receipts.v1" && Array.isArray(body.receipts) ? body.receipts : body ? [body as unknown as AccordReceipt] : []
+        for (const rc of list) {
+          if (checked.has(rc.binding_hash)) continue
+          recording.receipts.push(rc)
+          checked.set(rc.binding_hash, checkChainReceipt(rc, recording.subject))
+        }
+      } else {
+        recording.gaps.push({ what: `transaction ${tx}`, reason: r.status === 404 ? "the app found no Accord event of this agreement in it" : `its receipt could not be built right now (${r.status || "no answer"}${errorOf(r.body) ? `: ${errorOf(r.body)}` : ""})` })
+      }
+      done++
+      emit()
+    }
+  }
+  // two at a time: the app builds each receipt from an archival RPC that rate-limits keyless callers
+  await Promise.all([worker(), worker()])
+  // receipts in chain order, so the exported file reads like the CLI's
+  recording.receipts.sort((x, y) => (x.record?.chain?.block_height ?? 0) - (y.record?.chain?.block_height ?? 0))
+  return emit(true)
+}

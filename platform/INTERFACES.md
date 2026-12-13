@@ -895,3 +895,34 @@ type ReceiptVerdict = { ok: boolean; binding_hash; record: { event; ref; agreeme
 | `anchor` | The event's block (height, time, hash) as proven in `inclusion`, final under the head | `inclusion` failed |
 
 `ok` = `binding`, `inclusion` and `witnesses` pass, and `signature`, `attestation` and `enclave` do not fail; `anchor` does not decide it. A receipt with no producers is `ok` only against a head you pinned (`trustHeads`). The verifier caps what one file makes it do: at most `128` block producers, `65` outcomes in a path, Merkle paths `64` deep and `1000` receipts in a file; beyond them `witnesses` or `inclusion` fails, or the file is refused. Surfaces: `accord receipt build|verify` (section 13), `accord_get_receipt` and `accord_verify_receipt` (section 12), `GET /api/receipt/[agreement]/[tx]` and the deal room's Receipts tab (section 14). Limits are in `docs/receipts.md`: the head is trusted only as far as you compare or pin it; the release record and the raw attestation are not proven offline; events not emitted by the agreement contract have no receipt.
+
+## 16a. Black Box recordings (`accord.blackbox.v1`)
+
+Everything recorded about one agreement as one file anyone can check offline: `packages/sdk/src/blackbox.ts` (format and verifier, browser-safe, exported alone as `@accord/sdk/blackbox`). The website's `/blackbox/<agreement>` assembles and checks one in the page; `accord blackbox build|verify` does the same from a terminal. Guide: `docs/blackbox.md` at the repository root.
+
+```ts
+type Recording = {
+  schema: "accord.blackbox.v1";
+  subject: { agreement: string; network: "testnet" | "mainnet" | "sandbox" };
+  recorded_at: string;                       // the recorder's clock; not checked
+  receipts: AccordReceipt[];                 // section 16, at most 1000
+  log: LogSegment | null;                    // section 15a's log, sliced for this agreement
+  gaps: { what: string; reason: string }[];  // what the recorder could not include; not checked
+};
+type LogSegment = {
+  log: string; from: number;                 // the first entry's sequence number
+  prev: string;                              // the entry hash before `from` (genesis when 0)
+  links: { binding_hash: string; sig_hash: string | null }[];   // every entry from `from` to the head, at most 200000
+  entries: LogEntry[];                       // the full entries about the agreement, inside the slice, at most 5000
+  checkpoints: LogCheckpoint[];              // the notary's heads, as the recorder read them on chain
+  notary?: { contract: string; account: string };   // where they are (testnet default: notary.accord-v2.testnet, accord-keeper.testnet)
+};
+```
+
+`verifyRecording(file, { trustHeads?, trustProducers? })` never throws and returns one entry per receipt and log record, in time order, each `pass`, `fail` or `not checked` with its checks and, when not a pass, the reason. An on-chain entry passes when `verifyReceipt` is `ok` and the receipt is about the subject; its `absent` domains read `not checked`. A log entry passes when `binding` (the record hashes to its binding hash and to its link), `chain` (walking the links from `prev` reproduces its entry hash and its `prev`) and `anchor` (a checkpoint at or after it is reached) pass and `signature` does not fail; without a covering checkpoint it is `not checked`. A record about neither the subject (`data.agreement` or `actor.account`) nor a service's configuration (`ref` `service:*`) fails `subject`. `ok`: no entry fails, the file is well formed and holds at least one entry.
+
+| Route | Answers |
+| --- | --- |
+| `GET /api/blackbox/<agreement>/log` | `{ agreement, segment: LogSegment \| null, gap: string \| null }`: the store's `receipts.segmentFor(agreement)`, with `notary` from `ACCORD_NOTARY` and `KEEPER_ACCOUNT` when both are set, read-only, any origin, 60 per minute per client; 400 for an id that is not an agreement of the app's factories, 503 when the store cannot be read |
+
+CLI: `accord blackbox build --agreement <a> [--out <file>] [--limit <n>] [--app <url>] [--no-log] [--archival-rpc <url>]` (receipts from the archival RPC, the slice from `<app>/api/blackbox/<a>/log`, default the hosted app or `ACCORD_APP_URL`, its checkpoints replaced by `get_checkpoints` on the slice's notary; a part that cannot be read becomes a gap) and `accord blackbox verify <file> [--trust-head <hash>]... [--trust-producers <hash>]...` (offline; last line `blackbox: ok · <n> entries · <p> pass · <f> fail · <c> not checked`; exit 1 when any entry fails). `receiptsIn` reads a recording's receipts as a bundle, so `accord receipt verify` and `/verify` check its on-chain part.

@@ -13,7 +13,7 @@
     "allowImportingTsExtensions": true,
     "noUnusedLocals": false,
     "types": ["vite/client"],
-    "paths": { "@accord/sdk/receipt": ["../../platform/packages/sdk/src/receipt.ts"] }
+    "paths": { "@accord/sdk/receipt": ["../../platform/packages/sdk/src/receipt.ts"], "@accord/sdk/blackbox": ["../../platform/packages/sdk/src/blackbox.ts"] }
   },
   "include": ["src", "test", "vite.config.ts"]
 }
