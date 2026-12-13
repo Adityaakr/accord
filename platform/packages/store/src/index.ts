@@ -36,7 +36,12 @@ export interface InboxMessage {
   tx_hash: string | null;
 }
 
-export interface Approval { agreement: string; recipient: string; buyer: string; signature: string; approved_at: string }
+/**
+ * A buyer's NEP-413 approval of a warned recipient: the signature over `accord:preflight:v1:<agreement>:<recipient>`
+ * and the key that made it, so anyone reading it can check the signature again and that the key is the buyer's.
+ * Append-only: a re-approval is a new row, never an overwrite. Rows from before the key was kept have `public_key: null`.
+ */
+export interface Approval { agreement: string; recipient: string; buyer: string; public_key: string | null; signature: string; approved_at: string }
 export interface DemoVendor { recipient: string; authority: string; registered_at: string }
 export interface Heartbeat { service: string; at: string; detail: unknown }
 export interface TryRoom { agreement: string; opened_at: string; closed_at: string | null; items_paid: number; status: "opening" | "open" | "closed" }
@@ -49,6 +54,8 @@ create table if not exists inbox_messages (
   agent_action jsonb, outcome text, tx_hash text);
 create index if not exists inbox_visitor on inbox_messages (visitor_hash, received_at);
 create table if not exists preflight_approvals (agreement text, recipient text, buyer text, signature text, approved_at timestamptz, primary key (agreement, recipient));
+alter table preflight_approvals add column if not exists public_key text;
+create table if not exists preflight_approval_log (agreement text not null, recipient text not null, buyer text not null, public_key text not null, signature text not null, approved_at timestamptz not null default now(), primary key (agreement, recipient, signature));
 create table if not exists demo_vendors (recipient text primary key, authority text not null, registered_at timestamptz not null);
 create table if not exists try_rooms (agreement text primary key, opened_at timestamptz not null, closed_at timestamptz, items_paid int not null default 0, status text not null);
 create table if not exists heartbeats (service text primary key, at timestamptz, detail jsonb);
@@ -71,7 +78,10 @@ async function db(): Promise<pg.Pool | null> {
   if (!process.env.DATABASE_URL) return null;
   if (!pool) {
     pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 5 });
-    ready = pool.query(SCHEMA + ORG_SCHEMA + AGENT_LOG_SCHEMA + ALERT_SCHEMA + TENDER_AGENT_SCHEMA + TENDER_TIMELOCK_SCHEMA + TENDER_WORK_SCHEMA).then(() => undefined);
+    // One multi-statement query is one transaction; the advisory lock makes processes that start together (app, agent,
+    // keeper, parallel tests) create the schema one at a time: concurrent `create table if not exists` on a new table
+    // otherwise fails with a duplicate key in pg_type.
+    ready = pool.query("select pg_advisory_xact_lock(4130414);" + SCHEMA + ORG_SCHEMA + AGENT_LOG_SCHEMA + ALERT_SCHEMA + TENDER_AGENT_SCHEMA + TENDER_TIMELOCK_SCHEMA + TENDER_WORK_SCHEMA).then(() => undefined);
   }
   await ready;
   return pool;
@@ -203,25 +213,48 @@ export async function markProcessed(id: string, outcome: string, action: unknown
   });
 }
 
-export async function saveApproval(a: Omit<Approval, "approved_at">) {
+/** Adds one approval; the same signature twice is one row. Earlier approvals are kept, never overwritten. */
+export async function saveApproval(a: Omit<Approval, "approved_at" | "public_key"> & { public_key: string }) {
   const p = await db();
   if (p) {
     await p.query(
-      "insert into preflight_approvals (agreement, recipient, buyer, signature, approved_at) values ($1, $2, $3, $4, now()) on conflict (agreement, recipient) do update set signature = excluded.signature, approved_at = now()",
-      [a.agreement, a.recipient, a.buyer, a.signature],
+      "insert into preflight_approval_log (agreement, recipient, buyer, public_key, signature) values ($1, $2, $3, $4, $5) on conflict do nothing",
+      [a.agreement, a.recipient, a.buyer, a.public_key, a.signature],
     );
     return;
   }
   mutate((d) => {
-    d.approvals = d.approvals.filter((x) => !(x.agreement === a.agreement && x.recipient === a.recipient));
-    d.approvals.push({ ...a, approved_at: new Date().toISOString() });
+    if (d.approvals.some((x) => x.agreement === a.agreement && x.recipient === a.recipient && x.signature === a.signature)) return;
+    d.approvals.push(approvalRow({ ...a, approved_at: new Date().toISOString() }));
   });
 }
 
+/** One approval with exactly these fields, in this order (the agent's preflight reads them). */
+function approvalRow(r: { agreement: string; recipient: string; buyer: string; public_key?: string | null; signature: string; approved_at: string | Date | null }): Approval {
+  return {
+    agreement: r.agreement, recipient: r.recipient, buyer: r.buyer, public_key: r.public_key ?? null, signature: r.signature,
+    approved_at: r.approved_at instanceof Date ? r.approved_at.toISOString() : (r.approved_at ?? ""),
+  };
+}
+
+/**
+ * Every approval for an agreement, oldest first: the append-only log, then rows of the legacy table (one per
+ * recipient, written before the key was kept) that the log does not hold, with `public_key: null`.
+ */
 export async function approvals(agreement: string): Promise<Approval[]> {
   const p = await db();
-  if (p) return (await p.query("select * from preflight_approvals where agreement = $1", [agreement])).rows as Approval[];
-  return readFile().approvals.filter((x) => x.agreement === agreement);
+  if (p) {
+    const r = await p.query(
+      `select agreement, recipient, buyer, public_key, signature, approved_at from preflight_approval_log where agreement = $1
+       union all
+       select l.agreement, l.recipient, l.buyer, l.public_key, l.signature, l.approved_at from preflight_approvals l
+         where l.agreement = $1 and not exists (select 1 from preflight_approval_log g where g.agreement = l.agreement and g.recipient = l.recipient and g.signature = l.signature)
+       order by approved_at asc`,
+      [agreement],
+    );
+    return (r.rows as Parameters<typeof approvalRow>[0][]).map(approvalRow);
+  }
+  return readFile().approvals.filter((x) => x.agreement === agreement).map(approvalRow);
 }
 
 export async function registerDemoVendor(recipient: string, authority: string) {

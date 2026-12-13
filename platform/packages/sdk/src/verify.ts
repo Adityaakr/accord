@@ -6,7 +6,8 @@ import { baseDecode } from "near-api-js";
 import { bytesToHex, randomBytes } from "@noble/hashes/utils";
 import type { Accord } from "./accord.js";
 import { KNOWN_FACTORIES } from "./chain.js";
-import { signedBytes } from "./hash.js";
+import { jcsSha256, signedBytes } from "./hash.js";
+import { recoverEip191, responseText, type ResponseRecord } from "./eip191.js";
 import { fromBase64 } from "./bytes.js";
 
 /** `partial`: some of the check ran and passed, and the rest was not run here; the detail says which part. */
@@ -138,8 +139,10 @@ export async function verify(
     const c = await deal.commitments();
     const commitOk = out.buyer_commitment === c.buyer?.commitment && out.vendor_commitment === c.vendor?.commitment;
     const agreementOk = out.agreement === agreement;
-    add("sealed", sigOk && commitOk && agreementOk ? "ok" : "fail",
-      `outcome signature ${sigOk ? "ok" : "bad"} · commitments ${commitOk ? "match" : "differ"} · agreement ${agreementOk ? "matches" : "differs"}`);
+    const termsLine = sealedTerms(out, a.terms_hash);
+    const responses = sealedResponses(out);
+    add("sealed", sigOk && commitOk && agreementOk && termsLine.ok && responses.ok ? "ok" : "fail",
+      `outcome signature ${sigOk ? "ok" : "bad"} · ${termsLine.detail} · ${responses.detail} · commitments ${commitOk ? "match" : "differ"} · agreement ${agreementOk ? "matches" : "differs"}`);
   }
 
   // release: the job keys came from pubkey runs; checking the quote needs OutLayer's attestation record.
@@ -165,7 +168,10 @@ export async function verify(
   // came from the deterministic local negotiator; no model ran, so there is nothing to attest.
   const local = outText ? (JSON.parse(outText) as { model?: { local?: string } }).model?.local : undefined;
   if (local) add("model", "not_checked", `no model ran: ${local} (local node)`);
-  else add(...(await modelCheck(a.model, opts.nonce ?? bytesToHex(randomBytes(32)), opts.nearAiKey, opts.modelProof, runSigners(outText))));
+  else {
+    const ran = runSigners(outText);
+    add(...(await modelCheck(a.model, opts.nonce ?? bytesToHex(randomBytes(32)), opts.nearAiKey, opts.modelProof, ran.signers, !ran.all)));
+  }
 
   // payee: the current recipient's chain of approvals, and its proof signed by the release's Payee key.
   const versions = await deal.recipients();
@@ -212,14 +218,52 @@ export function knownFactories(accord: Accord, factories: string[] = []): string
 
 const NEAR_AI = "https://cloud-api.near.ai/v1";
 
-/** The keys that signed the negotiating run's model responses, from the outcome the Sealed Table signed. */
-function runSigners(outText: string | null): string[] {
-  if (!outText) return [];
-  const responses = (JSON.parse(outText) as { responses?: { signer?: string }[] }).responses ?? [];
-  return [...new Set(responses.flatMap((r) => (typeof r.signer === "string" ? [r.signer.toLowerCase()] : [])))];
+/**
+ * The keys that signed the negotiating run's model responses, recovered from each EIP-191 signature over the text
+ * NEAR AI signs (`<model>:<request_hash>:<response_hash>`), not read from the recorded `signer` field.
+ */
+export function runSigners(outText: string | null): { signers: string[]; all: boolean } {
+  if (!outText) return { signers: [], all: true };
+  const out = JSON.parse(outText) as { model?: { id?: string }; responses?: ResponseRecord[] };
+  const model = out.model?.id ?? "";
+  const recovered = (out.responses ?? []).map((r) => (typeof r.signature === "string" ? recoverEip191(responseText(model, r), r.signature) : null));
+  return { signers: [...new Set(recovered.filter((a): a is string => a !== null))], all: recovered.every((a) => a !== null) };
 }
 
-async function modelCheck(model: string, nonce: string, key?: string, proof?: ModelProof, ran: string[] = []): Promise<[string, CheckStatus, string]> {
+/** A `terms` outcome's hash recomputed from its terms (sha256 over JCS, as the contract does) and the agreement's. */
+export function sealedTerms(out: Record<string, unknown>, onChain: string | null): { ok: boolean; detail: string } {
+  if (out.outcome !== "terms") return { ok: true, detail: `outcome ${String(out.outcome)}` };
+  const computed = jcsSha256(out.terms);
+  if (computed !== out.terms_hash) return { ok: false, detail: "terms hash differs from sha256(JCS(terms))" };
+  if (onChain !== null && onChain !== computed) return { ok: false, detail: "terms hash differs from the agreement's" };
+  return { ok: true, detail: "terms hash recomputed" };
+}
+
+/**
+ * Every model response in the signed outcome: its EIP-191 signature recovers to the signer the enclave recorded, and
+ * that signer is a model key whose instances the enclave marked TDX and GPU verified for the run.
+ */
+export function sealedResponses(out: Record<string, unknown>): { ok: boolean; detail: string } {
+  const model = (out.model ?? {}) as { id?: string; local?: string; candidates?: { signing_address?: string; tdx?: unknown; gpu?: unknown }[] };
+  const responses = (out.responses as ResponseRecord[] | undefined) ?? [];
+  if (model.local) return { ok: true, detail: "no model responses (local node)" };
+  if (responses.length === 0) return { ok: out.outcome !== "terms", detail: "no model responses recorded" };
+  const good = (x: unknown) => x === "ok" || x === true;
+  const verified = new Map<string, boolean>();
+  for (const c of model.candidates ?? []) {
+    const k = String(c.signing_address ?? "").toLowerCase();
+    verified.set(k, (verified.get(k) ?? true) && good(c.tdx) && good(c.gpu));
+  }
+  for (const [i, r] of responses.entries()) {
+    const a = typeof r.signature === "string" ? recoverEip191(responseText(model.id ?? "", r), r.signature) : null;
+    if (!a) return { ok: false, detail: `model response ${i + 1}'s signature does not recover` };
+    if (a !== String(r.signer).toLowerCase()) return { ok: false, detail: `model response ${i + 1} recovers to ${a}, not its recorded signer` };
+    if (!verified.get(a)) return { ok: false, detail: `model response ${i + 1} was signed by ${a}, not a key the enclave verified` };
+  }
+  return { ok: true, detail: `${pluralCount(responses.length, "model response")} recovered to verified keys` };
+}
+
+async function modelCheck(model: string, nonce: string, key?: string, proof?: ModelProof, ran: string[] = [], unrecovered = false): Promise<[string, CheckStatus, string]> {
   const url = `${NEAR_AI}/attestation/report?model=${encodeURIComponent(model)}&provider=near&signing_algo=ecdsa&nonce=${nonce}`;
   try {
     const headers: Record<string, string> = { "x-no-aliasing": "true" };
@@ -241,9 +285,10 @@ async function modelCheck(model: string, nonce: string, key?: string, proof?: Mo
     // Tie the run to what was just verified: every key that signed the run's responses is a key verified now.
     const short = (s: string) => `${s.slice(0, 6)}…${s.slice(-4)}`;
     const unknown = ran.filter((s) => !p.signers.includes(s));
+    if (unrecovered) return ["model", "partial", `${head} · ${p.detail} · not every response signature recovers, so the run is not tied to a key verified here (sealed check)`];
     if (ran.length === 0) return ["model", "ok", `${head} · ${p.detail} · no negotiation outcome yet, so no run to tie to it`];
     if (unknown.length) return ["model", "partial", `${head} · ${p.detail} · the run's responses were signed by ${unknown.map(short).join(", ")}, which is not a key in today's report (keys ${p.signers.map(short).join(", ") || "none"}): the hardware behind the run's key is not checked here; the run's own attestation is bound in the signed outcome (sealed check)`];
-    return ["model", "ok", `${head} · ${p.detail} · the run's responses were signed by ${ran.map(short).join(", ")}, a key verified here · the report is the model as served now; the run's own attestation is bound in the signed outcome (sealed check)`];
+    return ["model", "ok", `${head} · ${p.detail} · the run's responses were signed by ${ran.map(short).join(", ")} (recovered from their signatures), a key verified here · the report is the model as served now; the run's own attestation is bound in the signed outcome (sealed check)`];
   } catch (e) {
     return ["model", "not_checked", `${model} · ${(e as Error).message}`];
   }

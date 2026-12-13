@@ -4,7 +4,7 @@ import { writeFile, readFile } from "node:fs/promises";
 import { quoteProof } from "@accord/sdk/node";
 import { KeyPair } from "near-api-js";
 import {
-  Accord, KeySigner, TGAS, deriveDocKey, preflight, sealedCheck, verify, type Network,
+  Accord, KeySigner, ReceiptBuilder, TGAS, deriveDocKey, preflight, sealedCheck, verify, type Network,
 } from "@accord/sdk";
 import type { Deps } from "./commands.js";
 import type { Env, Identity } from "./env.js";
@@ -78,6 +78,14 @@ export function realDeps(o: RealDepsOptions): Deps {
     // `wx`: never overwrite an existing file; 0600: readable by the owner only.
     writeSecretFile: (path, content) => writeFile(path, content, { mode: 0o600, flag: "wx" }),
     readText: (path) => readFile(path, "utf8"),
+    // One builder per command: it reads one final head and proves every receipt under it. `--rpc` serves the head,
+    // the producers and the view calls; transactions and proofs come from the archival RPC.
+    receiptBuilder: ({ archivalRpc }) => new ReceiptBuilder({ network: o.network, rpc: archivalRpc, readRpc: o.rpc }),
+    // `wx`: a receipt file is never written over an existing one.
+    writeNewFile: (path, content) => writeFile(path, content, { flag: "wx" }).catch((e: NodeJS.ErrnoException) => {
+      if (e.code === "EEXIST") throw new Error(`${path} already exists; not overwritten`);
+      throw e;
+    }),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   };
 }

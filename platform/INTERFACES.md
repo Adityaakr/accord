@@ -455,6 +455,13 @@ create table inbox_messages (
 );
 create index on inbox_messages (visitor_hash, received_at);
 create table preflight_approvals (agreement text, recipient text, buyer text, signature text, approved_at timestamptz, primary key (agreement, recipient));
+                            -- legacy: one row per recipient, overwritten on re-approval; no longer written, still read
+alter table preflight_approvals add column if not exists public_key text;   -- null on every legacy row
+create table preflight_approval_log (agreement text not null, recipient text not null, buyer text not null,
+                            public_key text not null, signature text not null, approved_at timestamptz not null default now(),
+                            primary key (agreement, recipient, signature));
+                            -- append-only (insert ... on conflict do nothing): a re-approval is a new row; the key that
+                            -- signed is kept so a reader can check the NEP-413 signature again and that the key is the buyer's
 create table demo_vendors (recipient text primary key, authority text not null, registered_at timestamptz not null);
 create table try_rooms (agreement text primary key, opened_at timestamptz not null, closed_at timestamptz,
                         items_paid int not null default 0, status text not null);   -- open | exhausted | closed
@@ -532,8 +539,8 @@ accord verify · <agreement>
   keys      <0 | 1> key · FunctionCall · receiver self · methods [act] · no full access · ok
   release   sealed-table run <request id> = task <task id> · wasm <8>… · outlayer-verify proven · payee run … · observer run … · ok
             (without outlayer-verify: sealed-table run <request id> = task <task id> · wasm <8>… and caller match · quote not checked (needs outlayer-verify) · … · not checked)
-  sealed    outcome signature ok · commitments match · nonce matches · ok
-  model     <model> · attestation report fetched with fresh nonce <8>… · TDX quote verified for the gateway and <n> model instances (Intel collateral, TCB <status>, not debug, signer and nonce bound, compose and RTMR3 match) · GPU evidence accepted by NVIDIA NRAS for each · the run's responses were signed by <key>, a key verified here · the report is the model as served now; the run's own attestation is bound in the signed outcome (sealed check) · ok
+  sealed    outcome signature ok · terms hash recomputed · <n> model responses recovered to verified keys · commitments match · agreement matches · ok
+  model     <model> · attestation report fetched with fresh nonce <8>… · TDX quote verified for the gateway and <n> model instances (Intel collateral, TCB <status>, not debug, signer and nonce bound, compose and RTMR3 match) · GPU evidence accepted by NVIDIA NRAS for each (token signature checked) · the run's responses were signed by <key> (recovered from their signatures), a key verified here · the report is the model as served now; the run's own attestation is bound in the signed outcome (sealed check) · ok
   payee     <recipient> · proof <domain> · authority approved · buyer accepted · active · ok
   record    <n> payments · <n> refusals · <n> exceptions · <n> set aside · <n> observation conflicts · events match state · ok
   verify: <n> checks ok[ · <n> partial][ · <n> failed][ · <n> not checked]
@@ -627,13 +634,26 @@ type PaymentCheck = { verdict: "pay" | "refuse"; code: string | null; panics: bo
   // gates: each evaluated on its own (earlier gates made to pass, check_pay asked again); pass null = not evaluated.
   // The first failing gate is always the contract's code (accord-check proptest; packages/sdk/test/check.test.ts replays
   // 24 recorded payments and refusals of a48, a2.accord-usdc, a53, a6, a1.accord-usdc, a11 and a14 at their act blocks)
+
+// receipts (section 16): one Accord event as a file anyone can check offline
+new ReceiptBuilder({ network, rpc?: string | string[], readRpc?: string, call?: RpcCall, now?: () => string })
+  // rpc: archival endpoints for transactions and proofs (default ARCHIVAL_RPC[network]); readRpc: head, producers and views
+  .forTransaction(agreement, txHash, opts?: { only?: { receiptId; logIndex }; sender? }): Promise<AccordReceipt[]>   // one per Accord event of the agreement
+  .forAgreement(agreement, opts?: { limit? }): Promise<AccordReceipt[]>   // transactions found through FastNEAR's tx API (discovery only)
+verifyReceipt(receipt, opts?: { trustHeads?: string[]; trustProducers?: string[] }): ReceiptVerdict   // pure, no network, never throws
+formatVerdict(v): string[]; receiptFile(list): AccordReceipt | ReceiptBundle; receiptsIn(json): AccordReceipt[]
+checkOutcomeProof(proof, head); checkApprovals(head, producers); blockHash(header); outcomeHash(o)   // NEAR light-client proofs (nearproof.ts)
+recoverEip191(text, sig): string | null; checkResponses(model, responses, verifiedKeys)   // NEAR AI's response signatures (eip191.ts)
+verifyNep413(publicKey, message, recipient, nonce, sig): boolean; approvalIsBuyers(approval, agreement, recipient, buyer, accessKeys)
+  // preflight's approvedByBuyer re-checks each stored approval: NEP-413 signature with its public_key, and that key a full-access
+  // key of the buyer on chain (an unfunded implicit buyer: its id is the key); a row without public_key is not believed
 ```
 
 Built on `near-api-js` (version pinned in `DECISIONS.md`; 7.x is a single package). Sealing uses `eciesjs` and `canonicalize`. The app wraps NEAR Connect as a `Signer`.
 
 ## 12. MCP server (`@accord/mcp`)
 
-Run `npx @accord/mcp` (stdio) or `npx @accord/mcp --http 8787`; with no variables it reads testnet (`accord-v2.testnet` and `accord-usdc.testnet`). The app also serves the seven read tools, keyless, at `/app/mcp` (streamable HTTP, stateless, JSON responses, any origin, 60 requests a minute per IP). `accord_get_agreement`, `accord_due_items`, `accord_refusals` and `accord_receipts` return `token: { account, symbol, decimals }` (the symbol from the token's `ft_metadata`: `tUSDC` for the test token, `USDC` for Circle's) beside the base-unit amounts. Tools:
+Run `npx @accord/mcp` (stdio) or `npx @accord/mcp --http 8787`; with no variables it reads testnet (`accord-v2.testnet` and `accord-usdc.testnet`). The app also serves the eleven read tools, keyless, at `/app/mcp` (streamable HTTP, stateless, JSON responses, any origin, 60 requests a minute per IP). `accord_get_agreement`, `accord_due_items`, `accord_refusals` and `accord_receipts` return `token: { account, symbol, decimals }` (the symbol from the token's `ft_metadata`: `tUSDC` for the test token, `USDC` for Circle's) beside the base-unit amounts. Tools:
 
 | Tool | Input | Needs | Notes |
 | --- | --- | --- | --- |
@@ -645,15 +665,17 @@ Run `npx @accord/mcp` (stdio) or `npx @accord/mcp --http 8787`; with no variable
 | `accord_request_exception` | `{ agreement, item, amount, waive_evidence, reason }` | `ACCORD_AGENT_KEY` | |
 | `accord_refusals`, `accord_receipts` | `{ agreement, limit? }` | nothing | |
 | `accord_verify` | `{ agreement }` | nothing | |
+| `accord_get_receipt` | `{ agreement, tx, receipt_id?, log_index? }` | nothing | Builds the `accord.receipt.v1` receipts for the agreement's Accord events in one transaction (`receipt_id` and `log_index` together pick one) from an archival RPC (`NEAR_ARCHIVAL_RPC_URL`, else the SDK's `ARCHIVAL_RPC`); returns `{ receipts, verdicts }` |
+| `accord_verify_receipt` | `{ receipt }` (one receipt, an `accord.receipts.v1` bundle or an array) | nothing | No network: returns `{ ok, verdicts }`, each verdict over the seven domains (`binding`, `signature`, `inclusion`, `witnesses`, `attestation`, `enclave`, `anchor`) |
 | `accord_seal_mandate`, `accord_approve_terms`, `accord_submit_delivery`, `accord_propose_recipient` | as in the SDK | `ACCORD_PRINCIPAL_KEY` and `ACCORD_PRINCIPAL_ACCOUNT` | Off unless both are set; never accepts a key as a tool argument |
 
 ## 13. CLI (`accord`)
 
-`accord <command> [--network testnet] [--factory <id>] [--as buyer|vendor|authority|agent|keeper] [--json]`. Commands: `create`, `seal`, `negotiate`, `approve`, `fund`, `recipient propose|approve|accept|activate|cancel`, `deliver`, `accept`, `dispute`, `agent install|revoke`, `pay`, `exception request|approve|reject`, `period resolve`, `claim`, `close`, `withdraw`, `show`, `refusals`, `receipts`, `check <account>` (preflight), `verify`, `sealed-check`, `watch`, `recycle` (sends the recipient's test USDC back to the buyer between rehearsals). `--as` picks the key from `.env`. The make targets call the CLI.
+`accord <command> [--network testnet] [--factory <id>] [--as buyer|vendor|authority|agent|keeper] [--json]`. Commands: `create`, `seal`, `negotiate`, `approve`, `fund`, `recipient propose|approve|accept|activate|cancel`, `deliver`, `accept`, `dispute`, `agent install|revoke`, `pay`, `exception request|approve|reject`, `period resolve`, `claim`, `close`, `withdraw`, `show`, `refusals`, `receipts`, `check <account>` (preflight), `verify`, `receipt build|verify` (build `accord.receipt.v1` files from an archival RPC; verify one with no network and no factory, exit `0` only when every receipt is ok), `sealed-check`, `watch`, `recycle` (sends the recipient's test USDC back to the buyer between rehearsals). `--as` picks the key from `.env`. The make targets call the CLI.
 
 ## 14. App routes and HTTP API
 
-Pages: `/` (deal rooms), `/agreements/new`, `/agreements/[id]` (deal room: the four-state strip, terms, recipient, items, exceptions, the refusal log as a live region, receipts, the keys panel, agent approvals, the Verified panel), `/agreements/[id]/invoice` (the build plan (an internal note, removed from the repository on 10 Nov 2026): the items as an invoice with amounts, due dates and the Fund button; the 1Click quote once lever 9 ships), `/market-making` (alias `/atlas`), `/payee` (file generator and checker), `/try` (the open inbox), `/verify` and `/verify/[id]`, `/check` (check a payment: public, no sign-in), `/record` (ledger), `/join`, `/docs`, `/status`.
+Pages: `/` (deal rooms), `/agreements/new`, `/agreements/[id]` (deal room: the four-state strip, terms, recipient, items, exceptions, the refusal log as a live region, receipts, the Receipts tab (each event's `accord.receipt.v1` file and an in-browser check of any receipt file), the keys panel, agent approvals, the Verified panel), `/agreements/[id]/invoice` (the build plan (an internal note, removed from the repository on 10 Nov 2026): the items as an invoice with amounts, due dates and the Fund button; the 1Click quote once lever 9 ships), `/market-making` (alias `/atlas`), `/payee` (file generator and checker), `/try` (the open inbox), `/verify` and `/verify/[id]`, `/check` (check a payment: public, no sign-in), `/record` (ledger), `/join`, `/docs`, `/status`.
 
 | Route | Method | Returns | Notes |
 | --- | --- | --- | --- |
@@ -667,8 +689,9 @@ Pages: `/` (deal rooms), `/agreements/new`, `/agreements/[id]` (deal room: the f
 | `/api/record.csv` (also `/record.csv`) | GET | CSV | Columns: `date_utc, agreement, title, item, description_hash, amount, unit, token, recipient, via, status, block, transaction_url`; `unit` is the token's own symbol (`tUSDC`, `USDC`); `transaction_url` is the payment's own transaction (its `payment_sent` event), empty when the transactions API has not indexed it. No inference cost column: the Sealed Table's `usage` is not kept on chain. The public CSV is readable from any origin (no credentials); `?scope=org` is not |
 | `/mcp` | POST | MCP JSON-RPC | The hosted, keyless MCP server (section 12): read tools only, stateless, CORS for any origin, 60 a minute per IP and 600 in all |
 | `/api/payee/check` | GET | the file check result | Advisory onboarding check from the server; the binding proof is the Payee job's |
-| `/api/preflight/approve` | POST | `{ ok }` | `{ agreement, recipient, signature, public_key }`: a NEP-413 signature by the buyer over `accord:preflight:v1:<agreement>:<recipient>`; checked against the buyer's keys over RPC |
-| `/api/preflight/approvals` | GET | approvals | Read by the MCP server |
+| `/api/preflight/approve` | POST | `{ ok }` | `{ agreement, recipient, signature, public_key }`: a NEP-413 signature by the buyer over `accord:preflight:v1:<agreement>:<recipient>` (recipient = the agreement, nonce = sha256(message)); checked against the buyer's full-access keys over RPC, then stored with `public_key` in `preflight_approval_log` (section 9), append-only: a re-approval adds a row and never replaces one. 400 malformed body, 404 unknown agreement, 403 not signed by the buyer |
+| `/api/preflight/approvals` | GET | `Approval[]` | `?agreement=` (400 when not an account id); oldest first, each `{ agreement, recipient, buyer, public_key, signature, approved_at }`; rows from before the key was kept have `public_key: null`. Read by the agent's preflight, which checks each signature again with `public_key` and that the key is a full-access key of the buyer |
+| `/api/receipt/[agreement]/[tx]` | GET | `accord.receipt.v1`, or an `accord.receipts.v1` bundle when the transaction emitted several events | The Accord events transaction `tx` emitted on `agreement` as receipts (section 16), built from public chain data with no key: transactions and light-client proofs from `NEAR_ARCHIVAL_RPC_URL`, else the network's public archival RPC. `?receipt=<receipt id>&log=<n>` (both or neither) picks one event; `?download=1` adds `Content-Disposition: attachment; filename="<agreement>-<event>-<tx8>.receipt.json"`. 400 malformed agreement, hash, receipt id or log (before any RPC call), 404 no Accord event of that agreement in the transaction, 503 RPC busy (Retry-After). Built receipts are cached in memory for 3 hours, at most 500. CORS: any origin, GET only, no credentials. The deal room's Receipts tab links each event here and checks a receipt file in the browser with no network |
 | `/api/relay` | POST | `{ hash, sender, included }` | `{ signedDelegate }` (NEP-366, base64 borsh); testnet; calls into Accord only, at most 1 yoctoNEAR attached, never `act`; answers within about 10 s once the relayer's transaction is `INCLUDED` or on its way |
 | `/api/relay/status` | GET | `{ final: false, status }` or `{ final: true, outcome }` | `?hash=&sender=`; the outcome's status is the user's own call; a failed relayer transaction is an error with nearcore's kind (`AccessKeyNotFound`); short cache, rotating provider |
 | `/api/demo-vendor/register` | POST | `{ ok }` | `{ recipient, authority, signature, public_key }`; NEP-413 by the recipient; adds the pair to the demo domain for 24 hours |
@@ -748,3 +771,55 @@ The rules are in `contracts/tender-board/RULES.md`, and the design in DECISIONS.
 | `DEMO_TIMINGS` | scripts | `on` creates agreements with `mode: "demo"` |
 
 OutLayer secrets (set with the OutLayer CLI or dashboard, never in the repository): `NEARAI_API_KEY` on the Sealed Table project, under the S1 condition; `PROTECTED_SEALED_SEED`, `PROTECTED_PAYEE_SEED`, `PROTECTED_OBSERVER_SEED`, each generated inside the TEE and bound to its release build, the first two under the S1 condition. S1 is a direct-calls-only condition (`--direct`) admitting `^a[0-9]+\.<factory>$` and `releases.<factory>`; probe 0.3 records the exact command.
+
+## 16. Receipts (`accord.receipt.v1`)
+
+One Accord event (a NEP-297 log of the agreement contract, section 4.6) as a JSON file that anyone can check with no network: `packages/sdk/src/receipt.ts` (format and verifier), `receiptbuild.ts` (builder), `nearproof.ts` (light-client proofs). Built from public chain data with no key; no contract or job change. The seven check domains are named after Northwind Cipher's CooL (`cool.receipt.v2`). Guide: `docs/receipts.md` at the repository root.
+
+```ts
+type AccordReceipt = {
+  schema: "accord.receipt.v1";
+  record: ReceiptRecord;                     // what happened
+  binding_hash: "sha256:<hex>";              // sha256 over JCS (RFC 8785) of record
+  evidence: {
+    log: string;                             // the EVENT_JSON line exactly as the contract logged it
+    transaction: TxView;                     // hash, signer_id, public_key, receiver_id, actions, as the RPC reports them
+    job_output: string | null;               // the signed enclave output (sealed output, payee proof, observation), when the event carries one
+    release: Release & { factory: string } | null;   // the factory's release record when the receipt was built
+  };
+  inclusion: { head: LightClientBlock; path: LightClientProof[] };   // next_light_client_block; EXPERIMENTAL_light_client_proof per outcome
+  witnesses: { epoch_id: string; producers: { account_id; public_key; stake }[] };   // EXPERIMENTAL_validators_ordered at the head, approval order
+  attestation: { model; nonce; report_sha256; report: unknown | null } | null;     // negotiations only
+  built: { at: string; by: string; rpc: string[] };
+};
+type ReceiptRecord = {
+  schema: "accord.change.v1" | "accord.action.v1" | "accord.inference.v1";
+  kind: string;                              // policy, prompt (a sealed mandate), agent-permission, negotiation, payee-proof, observation,
+                                             // refusal, payment, delivery, funds, period
+  event: string; ref: string;                // ref "<agreement>#<subject>": agent-key, terms, mandate/buyer, recipient/v2, payment/3, refusal/1, period/1/slot/4, ...
+  network: "testnet" | "mainnet"; agreement: string;
+  data: Record<string, unknown>;             // the event's data, as logged
+  change: { before: unknown; after: unknown } | null;   // changes only, derived from the data (not a state diff)
+  actor: { account: string; public_key: string; relayed_by: string | null };   // the transaction's signer, or a Delegate action's sender
+  cause: { event: "act_refused"; seq; code; reason } | null;   // an automatic revoke's trigger: the refusal logged before it in the same receipt
+  chain: { tx_hash; receipt_id; log_index; block_hash; block_height; timestamp_ns };
+  release: { factory: string; version: number } | null;
+  job: { name: "sealed_table" | "payee" | "observer"; output_sha256: string } | null;
+};
+type ReceiptVerdict = { ok: boolean; binding_hash; record: { event; ref; agreement; tx_hash; block_height };
+  head: { height; hash; producers_hash } | null; domains: { name; status: "pass" | "fail" | "absent"; detail }[] };
+```
+
+`accord.receipts.v1` is a bundle: `{ schema, receipts: AccordReceipt[] }`.
+
+| Domain | `pass` when | `absent` when |
+| --- | --- | --- |
+| `binding` | `binding_hash` is sha256(JCS(record)); the record's event, data, schema, kind, ref and change are what the logged event makes; the event's outcome logs it at `log_index`; the receipt and transaction ids and the block match the evidence; the actor is the transaction's signer, or for a relayed call the Delegate action's sender whose receipt the path proves; `cause` is what the outcome logged before the event; `network` is `testnet` exactly when the agreement is a `.testnet` account; `job.output_sha256` and `release` match the attached output and release (a record naming a release needs the release attached) | never |
+| `signature` | The job output verifies (ed25519 over JCS without `sig`) with the release's key for that job; for a negotiation each model response's EIP-191 signature over `<model>:<request_hash>:<response_hash>` recovers to its recorded signer, and `terms_hash` is recomputed from the terms | the event carries no enclave output (the transaction's own signature is NEAR's check at inclusion: the RPC's view omits the block hash it covers) |
+| `inclusion` | Every outcome from the transaction to the event is proven under the head: its hash (over receipt ids, gas, tokens, executor, status and the sha256 of each log) up its shard's Merkle path and the block's outcome root to `outcome_root`, the block's hash up the block Merkle path to the head's `block_merkle_root`; each outcome is a receipt of the one before | never |
+| `witnesses` | The head's `approvals_after_next` verify (ed25519 over `0x00 ‖ next block hash ‖ u64le(height + 2)`) from producers holding more than two thirds of the stake named in `witnesses`; the detail names the producer set's hash, or that the head or set is one you pinned. With no producers it passes only for a head you pinned | the receipt names no producers and the head is not pinned |
+| `attestation` | A negotiation's signed output says the gateway's TDX quote and each model instance's TDX quote and GPU evidence were verified, with a nonce, and every response's signer is one of those keys; a raw report, when carried, hashes to the signed `report_sha256` | no model ran for the event |
+| `enclave` | The output's key is the job key the receipt's release names (from that release's pubkey run of the named wasm), and the output is about this agreement and event | the event carries no enclave output |
+| `anchor` | The event's block (height, time, hash) as proven in `inclusion`, final under the head | `inclusion` failed |
+
+`ok` = `binding`, `inclusion` and `witnesses` pass, and `signature`, `attestation` and `enclave` do not fail; `anchor` does not decide it. A receipt with no producers is `ok` only against a head you pinned (`trustHeads`). The verifier caps what one file makes it do: at most `128` block producers, `65` outcomes in a path, Merkle paths `64` deep and `1000` receipts in a file; beyond them `witnesses` or `inclusion` fails, or the file is refused. Surfaces: `accord receipt build|verify` (section 13), `accord_get_receipt` and `accord_verify_receipt` (section 12), `GET /api/receipt/[agreement]/[tx]` and the deal room's Receipts tab (section 14). Limits are in `docs/receipts.md`: the head is trusted only as far as you compare or pin it; the release record and the raw attestation are not proven offline; events not emitted by the agreement contract have no receipt.

@@ -2,14 +2,15 @@
 // clients, preflight, verify, files) and writes one block of text or one JSON value, so tests run with fakes.
 
 import { FUNDING_SOURCES, NotAnAgreementError, fundingQuotes, guardedPay, isFundingSource, type FundingQuote, type FundingSource, pluralCount, sha256Hex, type AgreementClient, type CreateArgs, type Kind, type Mandate, type Params,
-  type PreflightResult, type TxResult, type VerifyReport } from "@accord/sdk";
+  type PreflightResult, type TxResult, type VerifyReport, formatVerdict, receiptFile, receiptsIn, verifyReceipt,
+  type ReceiptBuilder } from "@accord/sdk";
 import { tender } from "./tender.js";
-import { flagBool, flagInt, flagString, requireFlag, toInt, type ParsedArgs } from "./args.js";
+import { flagBool, flagInt, flagString, flagStrings, requireFlag, toInt, type ParsedArgs } from "./args.js";
 import { DEFAULT_ALLOWANCE, parseAmount, parseNear } from "./amount.js";
 import type { Env, Role } from "./env.js";
 import {
-  actLines, formatCheck, formatReceipts, formatRefusals, formatShow, formatVerify, guessUnit, header, line, time, txJson,
-  txLines, units,
+  actLines, formatCheck, formatReceipts, formatRefusals, formatShow, formatVerify, guessUnit, header, line, time, toJson,
+  txJson, txLines, units,
 } from "./format.js";
 
 /** The agreement methods the CLI uses: the SDK's own `AgreementClient` satisfies it. */
@@ -40,7 +41,14 @@ export interface Deps {
   sleep(ms: number): Promise<void>;
   /** NEAR Intents 1Click dry quotes (the SDK's fundingQuotes); injected in tests. */
   fundingQuotes?: typeof fundingQuotes;
+  /** An `accord.receipt.v1` builder over an archival RPC (the SDK's ReceiptBuilder); `receipt build` only. */
+  receiptBuilder?(o: { archivalRpc?: string }): ReceiptSource;
+  /** Writes a new file; refuses to overwrite one that exists. */
+  writeNewFile?(path: string, content: string): Promise<void>;
 }
+
+/** What `receipt build` uses of the SDK's ReceiptBuilder. */
+export type ReceiptSource = Pick<ReceiptBuilder, "forTransaction" | "forAgreement">;
 
 export interface Output {
   /** One result: `lines` in text mode, `json` with `--json`. */
@@ -536,13 +544,75 @@ const recycle: Handler = async (ctx) => {
   return tx.ok ? 0 : 1;
 };
 
+/** `receipt build`: receipts from public chain data (archival RPC). `receipt verify`: checks a file with no network. */
+const receipt: Handler = async (ctx) => {
+  const sub = pos(ctx, 0, "build|verify");
+  if (sub === "verify") {
+    const file = pos(ctx, 1, "file");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(await ctx.deps.readText(file));
+    } catch (e) {
+      if (e instanceof SyntaxError) throw new Error(`${file} is not JSON`);
+      throw e;
+    }
+    const list = receiptsIn(parsed);
+    if (!list.length) throw new Error(`${file} holds no receipts`);
+    const opts = { trustHeads: flagStrings(ctx.args, "trust-head"), trustProducers: flagStrings(ctx.args, "trust-producers") };
+    const verdicts = list.map((r) => verifyReceipt(r, opts));
+    const ok = verdicts.every((v) => v.ok);
+    const lines = verdicts.flatMap((v, i) => (i > 0 ? ["", ...formatVerdict(v)] : formatVerdict(v)));
+    if (verdicts.length > 1) lines.push("", `receipts: ${verdicts.filter((v) => v.ok).length} of ${verdicts.length} ok`);
+    ctx.out.block(lines, { file, ok, verdicts });
+    return ok ? 0 : 1;
+  }
+  if (sub !== "build") throw new Error(`unknown: receipt ${sub}`);
+  const id = requireFlag(ctx.args, "agreement");
+  const tx = flagString(ctx.args, "tx");
+  const all = flagBool(ctx.args, "all");
+  if (Boolean(tx) === all) throw new Error("pass exactly one of --tx <hash> or --all");
+  const receiptId = flagString(ctx.args, "receipt");
+  const logIndex = flagInt(ctx.args, "log");
+  if ((receiptId === undefined) !== (logIndex === undefined)) throw new Error("--receipt <id> and --log <n> go together");
+  if (receiptId !== undefined && !tx) throw new Error("--receipt and --log pick one event of --tx <hash>");
+  const limit = flagInt(ctx.args, "limit");
+  if (limit !== undefined && !all) throw new Error("--limit goes with --all");
+  const outPath = flagString(ctx.args, "out");
+  if (outPath !== undefined && !ctx.deps.writeNewFile) throw new Error("writing files is not available here");
+  if (!ctx.deps.receiptBuilder) throw new Error("receipt build is not available here");
+  const archivalRpc = flagString(ctx.args, "archival-rpc") ?? (ctx.env.NEAR_ARCHIVAL_RPC_URL || undefined);
+  const builder = ctx.deps.receiptBuilder({ archivalRpc });
+  const list = tx
+    ? await builder.forTransaction(id, tx, receiptId !== undefined ? { only: { receiptId, logIndex: logIndex! } } : {})
+    : await builder.forAgreement(id, { limit });
+  if (!list.length) {
+    const error = tx ? `${id} emitted no Accord event${receiptId !== undefined ? ` at log ${logIndex} of receipt ${receiptId}` : ""} in transaction ${tx}`
+      : `no Accord events found for ${id}`;
+    ctx.out.fail(`receipt build: ${error}`, { agreement: id, error });
+    return 1;
+  }
+  const file = receiptFile(list);
+  if (outPath === undefined) {
+    ctx.out.block([toJson(file)], file);
+    return 0;
+  }
+  await ctx.deps.writeNewFile!(outPath, `${toJson(file)}\n`);
+  const summary = list.map((r) => ({ event: r.record.event, ref: r.record.ref, tx: r.record.chain.tx_hash }));
+  ctx.out.block([
+    header("receipt build", id),
+    line("wrote", `${outPath} · ${list.length === 1 ? "1 receipt" : `${list.length} receipts (accord.receipts.v1)`}`),
+    ...summary.map((s) => line("receipt", `${s.event} · ${s.ref} · tx ${s.tx}`)),
+  ], { agreement: id, out: outPath, receipts: summary });
+  return 0;
+};
+
 export const COMMANDS: Record<string, Handler> = {
   create, seal, negotiate, approve, fund, recipient, deliver, accept, dispute, agent, pay, exception, period, claim,
-  close, withdraw, show, refusals, receipts, check, "fund-quote": fundQuote, verify: verifyCmd, "sealed-check": sealedCheck, watch, recycle, tender,
+  close, withdraw, show, refusals, receipts, receipt, check, "fund-quote": fundQuote, verify: verifyCmd, "sealed-check": sealedCheck, watch, recycle, tender,
 };
 
 /** Commands that read only; they run without `--as`. */
-export const READ_ONLY = new Set(["show", "refusals", "receipts", "check", "fund-quote", "verify", "watch"]);
+export const READ_ONLY = new Set(["show", "refusals", "receipts", "receipt", "check", "fund-quote", "verify", "watch"]);
 
 export const USAGE = `accord <command> [--network testnet] [--factory <id>] [--as buyer|vendor|authority|agent|keeper] [--json] [--rpc <url>]
 
@@ -561,6 +631,8 @@ export const USAGE = `accord <command> [--network testnet] [--factory <id>] [--a
   claim <item> | close [--mutual] | withdraw
   show | refusals [--from n] [--limit n] | receipts | check <account> | verify   --agreement <a>
   fund-quote --agreement <a> [--from base|eth|arb|sol]        (NEAR Intents 1Click, dry quote)
+  receipt build --agreement <a> (--tx <hash> [--receipt <id> --log <n>] | --all [--limit <n>]) [--out <file>] [--archival-rpc <url>]
+  receipt verify <file> [--trust-head <block hash>]... [--trust-producers <hash>]...   (offline: no RPC, no factory)
   sealed-check --agreement <a>                                (--as buyer|vendor)
   watch --agreement <a> [--interval <s>] [--count <n>]
   recycle [--token <id>] [--to <account>] [--amount <x>]      (signs as RECIPIENT_ACCOUNT)

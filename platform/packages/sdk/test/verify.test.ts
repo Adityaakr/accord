@@ -2,7 +2,27 @@
 // can `use_global_contract(hash)`), must fail; so must an agreement whose id, job keys, token, outlayer or keeper do not
 // match its factory's release and config. A genuine agreement of either factory still verifies.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { secp256k1 } from "@noble/curves/secp256k1";
+import { keccak_256 } from "@noble/hashes/sha3";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
 import { verify } from "../src/verify.js";
+
+/** A model key that signs like NEAR AI's TEE: EIP-191 over `<model>:<request_hash>:<response_hash>`. */
+function modelKey(seed: number) {
+  const priv = new Uint8Array(32).fill(seed);
+  const address = `0x${bytesToHex(keccak_256(secp256k1.getPublicKey(priv, false).slice(1)).slice(12))}`;
+  const sign = (text: string) => {
+    const msg = utf8ToBytes(text);
+    const digest = keccak_256(new Uint8Array([...utf8ToBytes(`\x19Ethereum Signed Message:\n${msg.length}`), ...msg]));
+    const sig = secp256k1.sign(digest, priv);
+    return `0x${bytesToHex(sig.toCompactRawBytes())}${(27 + sig.recovery).toString(16)}`;
+  };
+  return { address, response: (n: number) => {
+    const request_hash = "11".repeat(31) + n.toString(16).padStart(2, "0");
+    const response_hash = "22".repeat(32);
+    return { chat_id: `c${n}`, request_hash, response_hash, signer: address, signature: sign(`z-ai/glm-5.3-flash:${request_hash}:${response_hash}`) };
+  } };
+}
 
 const HASH = "8wMuMRreZfLiVPNjcsPjB2ZkcJJwsKh56BsasVxdpEBN";
 const KEY = { sealed_table: "ed25519:sealed", payee: "ed25519:payee", observer: "ed25519:observer" };
@@ -112,21 +132,26 @@ describe("verify provenance", () => {
   it("model: ok only when the hardware proof passes and the run's keys are keys it verified; otherwise partial or fail, never ok", async () => {
     const nonce = "ab".repeat(32);
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ request_nonce: nonce }), { status: 200 }));
-    const model = async (proof: Parameters<typeof verify>[2] = {}, signers: string[] = ["0xAA"]) => {
+    const keys = [modelKey(1), modelKey(2)];
+    const model = async (proof: Parameters<typeof verify>[2] = {}, signers: number[] = [0], forge = false) => {
       const w = world(view(6, "accord-v2.testnet"), () => true);
+      const responses = signers.map((k, i) => ({ ...keys[k]!.response(i), ...(forge ? { response_hash: "33".repeat(32) } : {}) }));
       (w.agreement() as { sealedOutput: () => Promise<string | null> }).sealedOutput =
-        async () => (signers.length ? JSON.stringify({ responses: signers.map((signer) => ({ signer })) }) : null);
+        async () => (signers.length ? JSON.stringify({ model: { id: "z-ai/glm-5.3-flash" }, responses }) : null);
       return (await verify(w as never, "a6.accord-v2.testnet", { nonce, ...proof })).checks.find((c) => c.name === "model")!;
     };
-    const ok = async () => ({ status: "ok" as const, detail: "quotes verified", signers: ["0xaa"] });
+    const ok = async () => ({ status: "ok" as const, detail: "quotes verified", signers: [keys[0]!.address] });
     // no proof passed (a browser build): the nonce binding alone is partial, as before
     expect((await model()).status).toBe("partial");
     expect(await model({ modelProof: ok })).toMatchObject({ status: "ok" });
     expect((await model({ modelProof: ok })).detail).toContain("a key verified here");
     // the run was signed by a key that is not in today's verified set
-    const rotated = await model({ modelProof: ok }, ["0xaa", "0xbb"]);
+    const rotated = await model({ modelProof: ok }, [0, 1]);
     expect(rotated.status).toBe("partial");
     expect(rotated.detail).toContain("not a key in today's report");
+    // the recorded signer is a verified key, but the signature is over other bytes: it recovers to someone else
+    const forged = await model({ modelProof: ok }, [0], true);
+    expect(forged.status).toBe("partial");
     // nothing negotiated yet: the hardware is verified, with no run to tie to it
     expect(await model({ modelProof: ok }, [])).toMatchObject({ status: "ok" });
     expect((await model({ modelProof: async () => ({ status: "fail", detail: "model instance 1: TDX debug mode", signers: [] }) })).status).toBe("fail");

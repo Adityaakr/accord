@@ -10,7 +10,8 @@ What the server stores (Postgres, `src/server/store.ts`):
 | Table | What | Why |
 | --- | --- | --- |
 | `inbox_messages` | Messages typed into `/try`, a salted daily hash of the visitor (never the address), the agent's outcome | The demo agent reads its inbox from here |
-| `preflight_approvals` | A buyer's NEP-413 signature approving a warned recipient for its agent | The MCP server checks it before `warn` becomes `allow` |
+| `preflight_approval_log` | A buyer's NEP-413 signature approving a warned recipient for its agent, with the key that signed it; append-only, a re-approval is a new row | The agent's preflight checks the signature again, and that the key is the buyer's, before `warn` becomes `allow` |
+| `preflight_approvals` | The same, from before the key was kept: one row per recipient, no longer written | Still read, with `public_key: null` |
 | `demo_vendors` | Recipient and authority pairs registered on the demo domain, for 24 hours | `/.well-known/accord.json` for `make demo` |
 | `try_rooms` | The `/try` room's agreements and their status | The re-arm process |
 | `heartbeats` | Keeper, agent and re-arm liveness | `/status` |

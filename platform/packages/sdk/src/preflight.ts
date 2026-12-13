@@ -1,7 +1,19 @@
 // `preflight(agreement, recipient)`: the agent-side check before signing (ARCHITECTURE.md 7.3). `block` refuses to
 // sign, `warn` waits for the buyer's approval. It is the second line; the contract's gates are the first.
 
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
 import type { Accord } from "./accord.js";
+import { fromBase64 } from "./bytes.js";
+import { preflightApprovalMessage, verifyNep413 } from "./nep413.js";
+import { baseDecode } from "near-api-js";
+import { AccountDoesNotExistError } from "near-api-js/rpc-errors";
+
+const baseDecodeKey = (publicKey: string) => {
+  const b = baseDecode(publicKey.replace(/^ed25519:/, ""));
+  if (b.length !== 32) throw new Error("not an ed25519 key");
+  return b;
+};
 import type { Rating } from "./types.js";
 
 export interface Signals {
@@ -89,7 +101,7 @@ export async function preflight(
   }
   if (signals.prior_payments === 0 && rating === "allow") reasons.push("first payment from this buyer to this account");
   const approvedByBuyer = rating === "warn" && opts.approvalsUrl
-    ? await buyerApproved(opts.approvalsUrl, agreement, recipient)
+    ? await buyerApproved(opts.approvalsUrl, agreement, recipient, a.buyer, (account) => accord.chain.accessKeys(account))
     : false;
   return {
     rating,
@@ -140,11 +152,47 @@ async function codeChanged(archivalRpc: string, account: string, nowHash: string
   }
 }
 
-async function buyerApproved(url: string, agreement: string, recipient: string): Promise<boolean> {
+/** One approval as the app stores it (`/api/preflight/approvals`). */
+export interface StoredApproval { agreement: string; recipient: string; buyer: string; public_key: string | null; signature: string; approved_at?: string }
+
+type AccessKeys = (account: string) => Promise<{ public_key: string; access_key: { permission: unknown } }[]>;
+
+/**
+ * Whether an approval is the buyer's own: its NEP-413 signature over `accord:preflight:v1:<agreement>:<recipient>`
+ * (recipient the agreement, nonce sha256(message)) verifies with the stored public key, and that key is a full-access
+ * key of the agreement's buyer on chain now (an unfunded implicit buyer has no keys: its id is its key). The agent
+ * checks this itself instead of believing the app's list: the store is not the authority, the buyer's key is.
+ */
+export async function approvalIsBuyers(a: StoredApproval, agreement: string, recipient: string, buyer: string, accessKeys: AccessKeys): Promise<boolean> {
+  if (a.agreement !== agreement || a.recipient !== recipient || !a.public_key) return false;
+  const message = preflightApprovalMessage(agreement, recipient);
+  let sig: Uint8Array;
+  try { sig = fromBase64(a.signature); } catch { return false; }
+  if (!verifyNep413(a.public_key, message, agreement, sha256(utf8ToBytes(message)), sig)) return false;
+  const keys = await accessKeys(buyer).catch((e: unknown) => (e instanceof AccountDoesNotExistError ? [] : null));
+  if (keys === null || keys.length === 0) {
+    // an implicit account (64 hex) is its ed25519 key; before it is funded it has no keys on chain
+    return keys !== null && /^[0-9a-f]{64}$/.test(buyer) && implicitKeyHex(a.public_key) === buyer;
+  }
+  return keys.some((k) => k.public_key === a.public_key && k.access_key.permission === "FullAccess");
+}
+
+function implicitKeyHex(publicKey: string): string | null {
+  try {
+    return bytesToHex(baseDecodeKey(publicKey));
+  } catch {
+    return null;
+  }
+}
+
+async function buyerApproved(url: string, agreement: string, recipient: string, buyer: string, accessKeys: AccessKeys): Promise<boolean> {
   try {
     const res = await fetch(`${url}?agreement=${encodeURIComponent(agreement)}`);
-    const list = (await res.json()) as { recipient: string }[];
-    return list.some((x) => x.recipient === recipient);
+    const list = (await res.json()) as StoredApproval[];
+    for (const a of list.filter((x) => x.recipient === recipient)) {
+      if (await approvalIsBuyers(a, agreement, recipient, buyer, accessKeys)) return true;
+    }
+    return false;
   } catch {
     return false;
   }

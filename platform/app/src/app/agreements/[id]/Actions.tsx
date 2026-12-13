@@ -18,6 +18,7 @@ import { agreementClient, errorText, txLine } from "@/components/me/client";
 import { can, useOrg, type Capability } from "@/components/org/OrgProvider";
 import styles from "./actions.module.css";
 import { withBase } from "@/lib/basePath";
+import { demoEvidence, fileEvidenceHash, uriProblem } from "@/lib/deliver";
 import { TxLink } from "@/components/TxLink";
 import Link from "next/link";
 
@@ -152,10 +153,15 @@ export function Actions({
     }
     if (role === "vendor" && a.state === "Executing") {
       for (const it of items.filter((i) => a.kind === "procurement" && (i.status === "Open" || i.status === "Disputed"))) {
-        add(`d-${it.id}`, <Btn busy={busy} label={`Deliver item ${it.id}`} onClick={open(`Deliver item ${it.id}`, async () => {
-          const evidence = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
-          return client.submitDelivery(it.id, evidence, `${location.origin}${withBase(`/deliveries/${a.account}/${it.id}`)}`);
-        })} />);
+        // The evidence hash binds a document the buyer can fetch and hash again: in a demo room the demo vendor's
+        // stand-in document this app serves; otherwise the vendor's own file, hashed here (it never leaves the browser).
+        add(`d-${it.id}`, demoRoom
+          ? <Btn busy={busy} label={`Deliver item ${it.id}`} onClick={open(`Deliver item ${it.id}`, async () => {
+              const e = demoEvidence(a.account, it.id, location.origin);
+              return client.submitDelivery(it.id, e.hash, e.uri);
+            })} />
+          : <DeliverItem busy={busy} item={it.id}
+              onSubmit={(hash, uri) => run(`Deliver item ${it.id}`, () => client.submitDelivery(it.id, hash, uri))} />);
       }
       for (const it of items.filter((i) => (i.status === "Eligible" || i.status === "Reserved") && i.eligible_at && now >= i.eligible_at + a.params.claim_delay_secs)) {
         add(`c-${it.id}`, <Btn busy={busy} label={`Claim item ${it.id}`} onClick={open(`Claim item ${it.id}`, () => client.claim(it.id))} />);
@@ -233,6 +239,47 @@ function ProposeRecipient({ busy, domain, onSubmit }: { busy: string | null; dom
         <input className={styles.input} value={dom} onChange={(e) => setDom(e.target.value)} placeholder="halcyon.example" required readOnly={!!domain} />
       </label>
       <button type="submit" className={`${styles.btn} ${styles.primary}`} disabled={busy !== null}>Propose</button>
+    </form>
+  );
+}
+
+/** The vendor's deliverable: a file hashed in this browser (sha256 of its bytes) and the URI the buyer fetches it from. */
+function DeliverItem({ busy, item, onSubmit }: { busy: string | null; item: number; onSubmit: (hash: string, uri: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [file, setFile] = useState<{ name: string; hash: string } | null>(null);
+  const [reading, setReading] = useState(false);
+  const [uri, setUri] = useState("");
+  const label = `Deliver item ${item}`;
+  if (!open) {
+    return (
+      <button type="button" className={styles.btn} disabled={busy !== null}
+        onClick={() => setOpen(true)}>{label}</button>
+    );
+  }
+  async function choose(f: File | undefined) {
+    setFile(null);
+    if (!f) return;
+    setReading(true);
+    try {
+      setFile({ name: f.name, hash: fileEvidenceHash(new Uint8Array(await f.arrayBuffer())) });
+    } finally {
+      setReading(false);
+    }
+  }
+  const problem = uriProblem(uri, location.origin);
+  return (
+    <form className={styles.form} onSubmit={(e) => { e.preventDefault(); if (file && !problem) onSubmit(file.hash, uri.trim()); }}>
+      <label className={styles.field}><span className="small">Deliverable file (hashed here with sha256; it is not uploaded)</span>
+        <input type="file" onChange={(e) => void choose(e.target.files?.[0])} required />
+      </label>
+      {file && <span className="small">sha256 <span className="mono" title={file.hash}>{file.hash.slice(0, 16)}…</span></span>}
+      <label className={styles.field}><span className="small">Where the buyer can fetch it</span>
+        <input className={styles.input} value={uri} onChange={(e) => setUri(e.target.value)} required maxLength={300} />
+      </label>
+      {uri && problem && <span className="small">{problem}</span>}
+      <button type="submit" className={`${styles.btn} ${styles.primary}`} disabled={busy !== null || reading || !file || problem !== null}>
+        {busy === label ? "Waiting for the network…" : reading ? "Hashing the file…" : label}
+      </button>
     </form>
   );
 }
