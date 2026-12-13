@@ -360,10 +360,16 @@ impl Agreement {
             return Err("wrong release");
         }
         // release 8: the run used the model this agreement was created with. The job reads it from this
-        // agreement's state; checking it here as well means a build that ignored it could not pass. An outcome
-        // reached before any model call (`BAD_INPUT`) names no model.
+        // agreement's state; checking it here as well means a build that ignored it could not pass. Only a
+        // `terms` or `no_deal` outcome must name it, and of those not `BAD_INPUT`, reached before any model call.
+        // release 9: an `infrastructure` answer may name none, and then fails as `infrastructure`, not
+        // `model differs`; a model it does name must still be the agreement's.
         let model = o.pointer("/model/id").and_then(Value::as_str);
-        let reached_model = !matches!(str_field(o, "no_deal_reason"), Some("BAD_INPUT"));
+        let reached_model = match str_field(o, "outcome") {
+            Some("terms") => true,
+            Some("no_deal") => !matches!(str_field(o, "no_deal_reason"), Some("BAD_INPUT")),
+            _ => false,
+        };
         if (reached_model || model.is_some()) && model != Some(cfg.model.as_str()) {
             return Err("model differs");
         }

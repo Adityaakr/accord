@@ -1628,6 +1628,50 @@ fn an_outcome_from_another_model_is_refused() {
 }
 
 #[test]
+fn an_infrastructure_answer_fails_as_infrastructure_unless_it_names_another_model() {
+    let infrastructure = |a: &Agreement, model: Value| {
+        let mut out = sealed_output(a, &procurement_terms());
+        for k in ["terms", "terms_hash", "documents", "no_deal_reason"] {
+            out[k] = Value::Null;
+        }
+        out["outcome"] = json!("infrastructure");
+        out["error"] = json!("attestation: no model candidate verified");
+        out["model"] = model;
+        sign(SEALED, out)
+    };
+    let mut a = new_agreement(Kind::Procurement);
+    commit_both(&mut a);
+
+    // release 9: no model named, the cause recorded is the one that happened
+    call("accord-keeper.testnet", None, T0, vec![]);
+    let _ = a.start_negotiation();
+    let out = infrastructure(&a, Value::Null);
+    deliver_sealed(&mut a, out, T0 + 1);
+    assert_eq!(a.state, State::Sealed, "an attempt failed, retries remain");
+    let e = event("negotiation_failed");
+    assert_eq!(e["reason"], "infrastructure");
+    assert_eq!(e["attempt"], json!(1));
+
+    // a model it does name must still be the agreement's
+    call("accord-keeper.testnet", None, T0 + 2, vec![]);
+    let _ = a.start_negotiation();
+    let out = infrastructure(&a, json!({"id": "some/other-model"}));
+    deliver_sealed(&mut a, out, T0 + 3);
+    let e = event("negotiation_failed");
+    assert_eq!(e["reason"], "model differs");
+    assert_eq!(e["attempt"], json!(2));
+
+    // naming the agreement's model, it is still an infrastructure failure, the third and last
+    call("accord-keeper.testnet", None, T0 + 4, vec![]);
+    let _ = a.start_negotiation();
+    let out = infrastructure(&a, json!({"id": "z-ai/glm-5.3-flash"}));
+    deliver_sealed(&mut a, out, T0 + 5);
+    assert_eq!(event("negotiation_failed")["reason"], "infrastructure");
+    assert_eq!(a.state, State::NoDeal);
+    assert_eq!(event("no_deal")["reason"], "INFRASTRUCTURE");
+}
+
+#[test]
 fn a_walk_away_must_name_the_model_but_bad_input_need_not() {
     let no_deal = |a: &Agreement, reason: &str, model: Value| {
         let mut out = sealed_output(a, &procurement_terms());
