@@ -212,4 +212,34 @@ mod tests {
         assert!(!verify_pq(&out, &foreign));
         assert!(!verify_pq(&out, &pk[..100]));
     }
+
+    /// The vector `@accord/sdk` checks with another ML-DSA-65 implementation (`@noble/post-quantum`), so the
+    /// enclave's signatures and the readers' checks agree on FIPS 204 and on the signed bytes. It is deterministic;
+    /// `ACCORD_WRITE_PQ_VECTOR=1` rewrites it.
+    #[test]
+    fn the_cross_implementation_vector_is_current() {
+        use base64::Engine;
+        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+        let ed = signing_key(&SEED, PAYEE_SIGN_INFO);
+        let pq = pq_signing_key(&SEED, PAYEE_PQ_INFO);
+        let out = sign_hybrid(
+            json!({"mode": "prove", "agreement": "a1.accord-v2.testnet", "rating": "allow", "n": 1}),
+            &ed,
+            &pq,
+        );
+        let vector = json!({
+            "about": "ML-DSA-65 (FIPS 204, empty context, deterministic) hybrid output from accord-jobkit::pq; seed [7; 32], payee keys",
+            "pq_pubkey": b64(&pq_pubkey_bytes(&pq)),
+            "signing_pubkey": crate::keys::pubkey_string(&ed.verifying_key()),
+            "output": out,
+            "pq_key_output": pq_key_output("payee", &ed, &pq),
+        });
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/jobs/pq/vector.json");
+        let text = serde_json::to_string_pretty(&vector).unwrap() + "\n";
+        if std::env::var("ACCORD_WRITE_PQ_VECTOR").is_ok() {
+            std::fs::create_dir_all(std::path::Path::new(path).parent().unwrap()).unwrap();
+            std::fs::write(path, &text).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(path).expect("run with ACCORD_WRITE_PQ_VECTOR=1"), text);
+    }
 }

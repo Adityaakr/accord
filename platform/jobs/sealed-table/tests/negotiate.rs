@@ -488,6 +488,33 @@ fn release_8_output_binds_the_evidence_file_and_carries_both_signatures() {
     key.verify(format!("accord-evidence-v1:{sha}").as_bytes(), &sig)
         .unwrap();
 
+    // the run, kept for @accord/sdk's offline evidence check (test/evidence.test.ts): the exact bytes posted and
+    // the signed output that binds them. Deterministic; `ACCORD_WRITE_EVIDENCE_FIXTURE=1` rewrites both.
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/jobs/sealed-table");
+    let run_fixture = serde_json::to_string_pretty(&json!({
+        "about": "a release 8 negotiation replayed from attestation.recorded.json with the test seed: the signed output and the Sealed Table key",
+        "signing_pubkey": accord_jobkit::keys::pubkey_string(&keys::signing_key(&test_seed()).verifying_key()),
+        "output": out,
+    }))
+    .unwrap()
+        + "\n";
+    if std::env::var("ACCORD_WRITE_EVIDENCE_FIXTURE").is_ok() {
+        std::fs::write(dir.join("evidence.recorded.json"), bytes).unwrap();
+        std::fs::write(dir.join("evidence.run.json"), &run_fixture).unwrap();
+    }
+    assert_eq!(
+        &std::fs::read(dir.join("evidence.recorded.json"))
+            .expect("run with ACCORD_WRITE_EVIDENCE_FIXTURE=1"),
+        bytes
+    );
+    // the output is not byte-for-byte repeatable (sealing the documents draws fresh randomness), so the recorded
+    // run is checked for what matters: it binds the evidence file this replay produces
+    let recorded: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("evidence.run.json")).unwrap())
+            .unwrap();
+    assert_eq!(recorded["output"]["model"]["evidence_sha256"], json!(sha));
+
     // both signatures: ed25519 (what the contract checks) and ML-DSA-65 under the key the evidence file carries
     let pq_key = STANDARD
         .decode(file["pq_pubkey"].as_str().unwrap())
