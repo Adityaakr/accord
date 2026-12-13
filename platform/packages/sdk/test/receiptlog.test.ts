@@ -14,7 +14,7 @@ const action = (n: number): ActionRecord => ({ schema: "accord.action.v1", kind:
 
 function build(records: LogRecord[], k = key): LogEntry[] {
   const out: LogEntry[] = [];
-  for (const r of records) out.push(chainEntry("t", out.at(-1) ?? null, seal(r, k)));
+  for (const r of records) out.push(chainEntry("t", out.at(-1) ?? null, sealRecord(r, k)));
   return out;
 }
 const clone = <T>(v: T): T => structuredClone(v);
@@ -54,7 +54,7 @@ describe("tamper detection", () => {
 
   it("an edited record re-hashed to fit fails the chain at the next entry", () => {
     const t = clone(log);
-    const forged = chainEntry("t", t[0]!, seal({ ...action(2), data: { item: 99 } }, key));
+    const forged = chainEntry("t", t[0]!, sealRecord({ ...action(2), data: { item: 99 } }, key));
     t[1] = forged;
     const r = verifyChain(t);
     expect(r.domains.chain).toBe("fail");
@@ -81,7 +81,7 @@ describe("tamper detection", () => {
 
   it("a forged signature fails signature", () => {
     const t = clone(log);
-    t[0]!.sig!.value = seal(action(9), key).sig!.value;
+    t[0]!.sig!.value = sealRecord(action(9), key).sig!.value;
     expect(verifyChain(t).domains.signature).toBe("fail");
   });
 
@@ -150,6 +150,6 @@ describe("configuration changes", () => {
   });
 
   it("refuses an unknown record schema", () => {
-    expect(() => seal({ ...action(1), schema: "cool.change.v2" } as never)).toThrow(/unknown record schema/);
+    expect(() => sealRecord({ ...action(1), schema: "cool.change.v2" } as never)).toThrow(/unknown record schema/);
   });
 });
