@@ -8,7 +8,7 @@ import { CopyButton } from "../components/CopyButton"
 import { LINKS } from "../content/links"
 import { BLACKBOX_DOC, BLACKBOX_EXAMPLE } from "../content/blackbox"
 import { usePageMeta } from "../lib/meta"
-import { accountUrl, blockUrl, clock, countsLine, day, entryDetail, entryLabel, isAccountId, isRed, txUrl } from "../lib/blackboxView"
+import { accountUrl, blockUrl, clock, countsLine, day, entryDetail, entryLabel, isAccountId, isRed, recordingPath, txUrl } from "../lib/blackboxView"
 import type { FileResult, LiveProgress, Recording } from "../lib/blackboxCheck"
 import { BadgeBlock } from "../components/BlackboxBadge"
 import tl from "../styles/Timeline.module.css"
@@ -26,7 +26,7 @@ const checker = () => import("../lib/blackboxCheck")
 type Source = "file" | "live" | "dropped"
 type State =
   | { phase: "loading"; note: string }
-  | { phase: "error"; error: string }
+  | { phase: "error"; error: string; agreement?: string }
   | { phase: "ready" | "recording"; source: Source; recording: Recording; report: BlackboxReport; progress?: { done: number; total: number }; name?: string }
 
 const STATUS_CLASS: Record<BlackboxStatus, string> = { pass: tl.ok, fail: tl.bad, "not checked": tl.weak }
@@ -72,10 +72,10 @@ export function BlackboxRecording() {
     const n = ++latest.current
     abort.current?.abort()
     setState({ phase: "loading", note: `checking ${file.name}` })
-    void checker().then((c) => c.checkRecordingFile(file)).then((res: FileResult) => {
+    void checker().then((c) => c.checkRecordingFile(file, agreement)).then((res: FileResult) => {
       if (n !== latest.current) return
-      setState(res.ok ? { phase: "ready", source: "dropped", recording: res.recording, report: res.report, name: file.name } : { phase: "error", error: `${file.name}: ${res.error}` })
-    })
+      setState(res.ok ? { phase: "ready", source: "dropped", recording: res.recording, report: res.report, name: file.name } : { phase: "error", error: `${file.name}: ${res.error}`, agreement: res.agreement })
+    }).catch(() => { if (n === latest.current) setState({ phase: "error", error: `${file.name} could not be checked: the checker did not load.` }) })
   }
 
   useEffect(() => {
@@ -99,7 +99,7 @@ export function BlackboxRecording() {
           </div>
           <Header state={state} agreement={agreement} onRecord={recordNow} onFile={loadFile} />
           {state.phase === "ready" || state.phase === "recording" ? <Timeline state={state} /> : null}
-          {state.phase === "error" ? <p className={`${tl.note} ${vs.receiptNote} ${tl.bad}`} role="alert">{state.error}</p> : null}
+          {state.phase === "error" ? <p className={`${tl.note} ${vs.receiptNote} ${tl.bad}`} role="alert">{state.error}{state.agreement && isAccountId(state.agreement) ? <>{" "}<Link to={recordingPath(state.agreement)} className={tl.noteLink}>Open {state.agreement}&apos;s page<Arrow /></Link></> : null}</p> : null}
           {state.phase === "loading" ? <p className={`${tl.note} ${vs.receiptNote}`} aria-live="polite"><span className={tl.shimmer}>{state.note}</span></p> : null}
           <Drop onFile={dropped} />
           {valid ? <BadgeBlock agreement={agreement} /> : null}
@@ -125,7 +125,7 @@ function Header({ state, agreement, onRecord, onFile }: { state: State; agreemen
       const url = URL.createObjectURL(new Blob([c.recordingJson(recording)], { type: "application/json" }))
       const a = document.createElement("a")
       a.href = url
-      a.download = `${agreement}.recording.json`
+      a.download = `${recording.subject.agreement}.recording.json`
       a.click()
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     })

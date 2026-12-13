@@ -18,7 +18,7 @@ export type { BlackboxEntry, BlackboxReport, Recording }
 /** No recording comes near this: a153's 33 events are about 0.8 MB. Larger files are refused unread. */
 export const MAX_RECORDING_BYTES = 40 * 1024 * 1024
 
-export type FileResult = { ok: true; recording: Recording; report: BlackboxReport } | { ok: false; error: string }
+export type FileResult = { ok: true; recording: Recording; report: BlackboxReport } | { ok: false; error: string; agreement?: string }
 
 export async function checkRecordingText(text: string, notary: ReadNotary = readNotary, signal: AbortSignal = new AbortController().signal): Promise<FileResult> {
   let parsed: unknown
@@ -36,9 +36,13 @@ export async function checkRecordingText(text: string, notary: ReadNotary = read
   return { ok: true, recording: parsed, report }
 }
 
-export async function checkRecordingFile(file: Blob, notary: ReadNotary = readNotary): Promise<FileResult> {
+/** A file dropped on `agreement`'s page: refused, naming its own agreement, when it records another one. */
+export async function checkRecordingFile(file: Blob, agreement: string, notary: ReadNotary = readNotary): Promise<FileResult> {
   if (file.size > MAX_RECORDING_BYTES) return { ok: false, error: "The file is larger than 40 MB, which no recording is." }
-  return checkRecordingText(await file.text(), notary)
+  const res = await checkRecordingText(await file.text(), notary)
+  const own = res.ok ? String(res.recording.subject?.agreement ?? "") : ""
+  if (res.ok && own !== agreement) return { ok: false, error: `It records ${own || "no agreement"}, not ${agreement}: open it on its own page.`, agreement: own || undefined }
+  return res
 }
 
 /** The recording as a file to download: exactly what was checked. */

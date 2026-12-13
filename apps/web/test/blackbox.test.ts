@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest"
 import a153 from "../public/blackbox/a153.accord-v2.testnet.recording.json?raw"
 import a6 from "../public/receipts/a6-negotiation.receipt.json?raw"
-import { checkRecordingText, recordLive, recordingJson, type LiveProgress, type ReadNotary } from "../src/lib/blackboxCheck"
+import { checkRecordingFile, checkRecordingText, recordLive, recordingJson, type LiveProgress, type ReadNotary } from "../src/lib/blackboxCheck"
 import { NOTARIES, logSegment } from "@accord/sdk/blackbox"
 import { chainEntry, sealRecord, type LogEntry } from "../../../platform/packages/sdk/src/receiptlog"
 import { checkReceiptText } from "../src/lib/receiptCheck"
@@ -52,6 +52,13 @@ describe("the recording this site serves", () => {
     const v = checkReceiptText(a153)
     expect(v.ok && v.recording).toEqual({ agreement: BLACKBOX_EXAMPLE.agreement, logRecords: 0 })
     expect(v.ok && v.receipts.every((r) => r.verdict.ok)).toBe(true)
+  })
+
+  it("refuses a recording dropped on another agreement's page, naming its own", async () => {
+    const other = await checkRecordingFile(new Blob([a153]), "a1.accord-v2.testnet", offline)
+    expect(other).toEqual({ ok: false, error: `It records ${BLACKBOX_EXAMPLE.agreement}, not a1.accord-v2.testnet: open it on its own page.`, agreement: BLACKBOX_EXAMPLE.agreement })
+    const own = await checkRecordingFile(new Blob([a153]), BLACKBOX_EXAMPLE.agreement, offline)
+    expect(own.ok && own.recording.subject.agreement).toBe(BLACKBOX_EXAMPLE.agreement)
   })
 
   it("refuses a file that is not a recording", async () => {
