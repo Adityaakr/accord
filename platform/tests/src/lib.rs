@@ -273,6 +273,7 @@ impl Env {
             .transact()
             .await?)?;
         ok(f.call(f.id(), "set_current_release")
+            .deposit(NearToken::from_yoctonear(1))
             .args_json(json!({"version": 1}))
             .transact()
             .await?)?;

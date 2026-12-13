@@ -363,21 +363,31 @@ impl Factory {
             model,
             published_at: env::block_timestamp() / 1_000_000_000,
         };
-        emit(
-            "release_published",
-            json!({"version": version, "mode": mode, "code_hash": code_hash}),
-        );
+        // Everything a new agreement on this release runs: the agreement code, the three job builds and their
+        // keys, the mandate key and the model, so the event alone says what changed.
+        emit("release_published", release_data(&release));
         self.releases.insert(version, release);
         for job in ["sealed_table", "payee", "observer"] {
             self.pending.remove(job);
         }
     }
 
-    /// New agreements only; existing agreements keep their release for life.
+    /// New agreements only; existing agreements keep their release for life. This picks the code, job builds and
+    /// model every new agreement gets, so the event names all of them and the previous version.
+    #[payable]
     pub fn set_current_release(&mut self, version: u32) {
+        // Exactly 1 yoctoNEAR: only a full-access key can attach it, so a function-call key cannot call this.
+        near_sdk::assert_one_yocto();
         self.require_owner();
-        require(self.releases.contains_key(&version), "ERR_UNKNOWN_RELEASE");
+        let release = self
+            .releases
+            .get(&version)
+            .cloned()
+            .unwrap_or_else(|| env::panic_str("ERR_UNKNOWN_RELEASE"));
+        let mut data = release_data(&release);
+        data["previous"] = json!(self.current);
         self.current = Some(version);
+        emit("current_release_set", data);
     }
 
     #[payable]
@@ -386,6 +396,12 @@ impl Factory {
         near_sdk::assert_one_yocto();
         self.require_owner();
         require(config.owner == self.config.owner, "ERR_OWNER_FIXED");
+        // The keeper, the OutLayer account and the token decide who drives and runs every new agreement: the
+        // event keeps the whole config before and after.
+        emit(
+            "config_set",
+            json!({"before": self.config, "after": config}),
+        );
         self.config = config;
     }
 
@@ -593,7 +609,10 @@ impl Factory {
         );
     }
 
+    #[payable]
     pub fn unblock_recipient(&mut self, account: AccountId) {
+        // Exactly 1 yoctoNEAR: only a full-access key can attach it, so a function-call key cannot call this.
+        near_sdk::assert_one_yocto();
         self.require_owner();
         self.blocked.remove(&account);
         emit("recipient_unblocked", json!({"account": account}));
@@ -722,6 +741,21 @@ fn releases_account() -> AccountId {
     format!("releases.{}", env::current_account_id())
         .parse()
         .unwrap()
+}
+
+/// A release as event data: `version`, `mode`, `code_hash`, `model`, `mandate_pubkey` and each job's `project`,
+/// `wasm_hash`, `signing_pubkey` and `pubkey_task_id`.
+fn release_data(r: &Release) -> Value {
+    json!({
+        "version": r.version,
+        "mode": r.mode,
+        "code_hash": r.code_hash,
+        "model": r.model,
+        "mandate_pubkey": r.mandate_pubkey,
+        "sealed_table": r.sealed_table,
+        "payee": r.payee,
+        "observer": r.observer,
+    })
 }
 
 fn emit(event: &str, data: Value) {

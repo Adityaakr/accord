@@ -161,7 +161,7 @@ async function main() {
       model: source?.model || env.ACCORD_MODEL || "z-ai/glm-5.3-flash",
     }, 300n, 1n); // exactly 1 yoctoNEAR: owner methods need a full-access key (the factory code is updated above first)
   }
-  await call("set_current_release", { version: VERSION });
+  await call("set_current_release", { version: VERSION }, 100n, 1n); // exactly 1 yoctoNEAR, like publish_release
   console.log(`deploy-testnet: release ${VERSION} current on ${FACTORY}`);
 }
 
