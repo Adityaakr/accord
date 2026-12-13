@@ -296,20 +296,24 @@ describe("verifyRecording", () => {
   it("an event list of 200 transactions, the most the app's FastNEAR listing returns, may be cut short: completeness is not checked, never pass", () => {
     const entries = Array.from({ length: 200 }, (_, i) => ({ key: `T${i}:R${i}:0`, tx: `T${i}`, event: "act_refused" }));
     entries.push({ key: `${a6.record.chain.tx_hash}:${a6.record.chain.receipt_id}:${a6.record.chain.log_index}`, tx: a6.record.chain.tx_hash, event: a6.record.event });
-    const capped = activityEvents(200, { complete: true, entries: entries.slice(1) });
+    const capped = activityEvents(200, { complete: true, capped: false, entries: entries.slice(1) });
     expect(capped).toEqual({ eventsUnread: "the app lists at most 200 transactions and this agreement has 200, so the list may be cut short" });
     const r = verifyWith(recording(), { trustedKeys: [key.publicKey], ...notaryRead({ seq: 5, head: log[5]!.entry_hash }), ...capped });
     expect(r.completeness.status).toBe("not checked");
     expect(r.status).toBe("not checked");
     // the app says its listing reached the limit, though only one transaction has an Accord event
     expect(activityEvents(200, { complete: true, capped: true, entries: entries.slice(-1) })).toEqual({ eventsUnread: "the app lists at most 200 transactions and reached that limit for this agreement, so the list may be cut short" });
+    // an app from before the cap was reported (no `capped`): its list is never taken as the whole history
+    const silent = activityEvents(200, { complete: true, entries: entries.slice(-1) });
+    expect(silent).toEqual({ eventsUnread: "the app does not say whether its listing reached the 200-transaction limit" });
+    expect(verifyWith(recording(), { trustedKeys: [key.publicKey], ...notaryRead({ seq: 5, head: log[5]!.entry_hash }), ...silent }).status).toBe("not checked");
     const under = activityEvents(200, { complete: true, capped: false, entries: entries.slice(2) });
     expect("events" in under && under.events.length).toBe(199);
   });
 
   it("two events of the same name in one transaction are two events: the one whose receipt is left out is missing", () => {
     const { tx_hash: tx, receipt_id: rid, log_index: li } = a6.record.chain;
-    const listed = activityEvents(200, { complete: true, entries: [
+    const listed = activityEvents(200, { complete: true, capped: false, entries: [
       { key: `${tx}:${rid}:${li}`, tx, event: a6.record.event },
       { key: `${tx}:${rid}:${li + 1}`, tx, event: a6.record.event },
     ] });

@@ -136,6 +136,7 @@ export function activityEvents(status: number, body: unknown): { events: ChainEv
   if (!list.every((e) => isObj(e) && typeof e.tx === "string" && typeof e.event === "string")) return { eventsUnread: "the app's event list does not name each event's transaction and event" };
   const txs = new Set(list.map((e) => e.tx as string)).size;
   if (b.capped === true) return { eventsUnread: `the app lists at most ${ACTIVITY_TX_LIMIT} transactions and reached that limit for this agreement, so the list may be cut short` };
+  if (b.capped !== false) return { eventsUnread: `the app does not say whether its listing reached the ${ACTIVITY_TX_LIMIT}-transaction limit` };
   if (txs >= ACTIVITY_TX_LIMIT) return { eventsUnread: `the app lists at most ${ACTIVITY_TX_LIMIT} transactions and this agreement has ${txs}, so the list may be cut short` };
   return {
     events: list.map((e) => {

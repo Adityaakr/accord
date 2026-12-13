@@ -105,7 +105,7 @@ describe("a live recording", () => {
   it("asks the app for the transactions, the log slice and one receipt per transaction, and checks each", async () => {
     const urls: string[] = []
     const answers: Record<string, { status: number; body: unknown }> = {
-      [`/app/api/agreements/${agreement}/activity`]: { status: 200, body: { complete: true, entries: [{ tx, at: 2, event: receipt.record.event }, { tx: "MissingTx", at: 3, event: "act_refused" }, { tx, at: 2, event: receipt.record.event }] } },
+      [`/app/api/agreements/${agreement}/activity`]: { status: 200, body: { complete: true, capped: false, entries: [{ tx, at: 2, event: receipt.record.event }, { tx: "MissingTx", at: 3, event: "act_refused" }, { tx, at: 2, event: receipt.record.event }] } },
       [`/app/api/blackbox/${agreement}/log`]: { status: 404, body: null },
       [`/app/api/receipt/${agreement}/${tx}`]: { status: 200, body: JSON.parse(a6) },
       [`/app/api/receipt/${agreement}/MissingTx`]: { status: 404, body: { error: "none" } },
@@ -147,7 +147,7 @@ describe("a live recording", () => {
       return [{ log: name, seq: 1, head: log[1]!.entry_hash, contract, block: 281989478 }]
     }
     const answers: Record<string, { status: number; body: unknown }> = {
-      [`/app/api/agreements/${agreement}/activity`]: { status: 200, body: { complete: true, entries: [] } },
+      [`/app/api/agreements/${agreement}/activity`]: { status: 200, body: { complete: true, capped: false, entries: [] } },
       [`/app/api/blackbox/${agreement}/log`]: { status: 200, body: { agreement, segment: forged, gap: null } },
     }
     const done = await recordLive(agreement, "/app", () => undefined, new AbortController().signal, async (url) => ({ ...(answers[url] ?? { status: 500, body: null }), retryAfter: null }), () => "2026-12-14T00:00:00.000Z", notary)
