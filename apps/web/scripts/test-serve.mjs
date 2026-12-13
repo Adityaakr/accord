@@ -93,7 +93,7 @@ if (existsSync(join(here, "..", "dist", ".well-known", "mcp.json"))) {
     const card = JSON.parse(r.body)
     assert.equal(card.transport, "streamable-http")
     assert.match(card.url, /\/app\/mcp$/)
-    assert.equal(card.tools.length, 7)
+    assert.equal(card.tools.length, 11) // the 11 read tools of @accord/mcp (seo/facts.mjs MCP_CARD)
   })
 } else console.log("skip /.well-known/mcp.json (no build; run npm run build first)")
 

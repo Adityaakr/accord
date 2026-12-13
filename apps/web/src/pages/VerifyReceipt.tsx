@@ -120,7 +120,7 @@ function ReceiptVerdictRows({ r }: { r: CheckedReceipt }) {
         {v.domains.map((d, i) => (
           <li key={d.name} className={`${tl.row} ${tl.rowText}`}>
             <span className={`mono ${tl.num}`}>{String(i + 1).padStart(2, "0")}</span>
-            <span className={`mono ${tl.name}`}>{d.name}</span>
+            <span className={`mono ${tl.name} ${styles.domainName}`}>{d.name}</span>
             <span className={`${tl.value} ${tl.prose}`}>{d.detail}</span>
             <span className={`mono ${tl.status} ${STATUS_CLASS[d.status]}`}>{d.status}</span>
           </li>
