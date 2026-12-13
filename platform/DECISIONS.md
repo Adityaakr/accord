@@ -1244,7 +1244,10 @@ Not fixed and stated: the relayer and the agent service each keep their own nonc
   older checkpoints. Each checkpoint pays its own storage. The keeper sends a checkpoint at most every
   `RECEIPT_CHECKPOINT_SECS`, failed attempts included, and only when the log grew past the newer of its own record
   and the notary's view. Deploying it is a testnet
-  step for the operator (`make deploy-notary`); until then entries read `anchor: pending`.
+  step for the operator (`make deploy-notary`); until then entries read `anchor: pending`. Deployed on 13 Dec 2026 as
+  `notary.accord-v2.testnet` (no access key, code sha256 `2486de83…`). The first attempt sent 1 NEAR and failed
+  `LackBalanceForState`, because the 134 KB of code needs about 1.35 NEAR of storage stake, so `deploy-notary` now sends 2 NEAR.
+  The hosted keeper's first checkpoint (`accord-ops` seq 2) landed the same day, and `make receipt-log` on the hosted store reads `anchor pass`.
 - **Write-once rows.** Postgres triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` on the log and its checkpoints, any
   update or delete of `org_audit`, any update of a finished `agent_actions` row and of a processed inbox message. The
   receipt log is the record of truth; the rows stay for the app's queries.
