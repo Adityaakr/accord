@@ -1,8 +1,9 @@
 // The keeper (ARCHITECTURE.md section 10): liveness, not authority. Every method it calls is open to anyone, so if it
 // is down a party can call them from the app. It holds no secret that affects an outcome.
 
-import { Accord, KeySigner, isRpcBusy, type AgreementView, type AgreementClient, type TableQueue } from "@accord/sdk";
-import { beat } from "@accord/store";
+import { Accord, KeySigner, OPS_LOG, checkpointLog, isRpcBusy, type AgreementView, type AgreementClient, type TableQueue } from "@accord/sdk";
+import { beat, receipts } from "@accord/store";
+import { LogCheckpointer } from "./checkpoint.js";
 import { serviceConfig } from "../../agent/src/config.js";
 import { observeAgreement, observerFor, type AskObserver } from "./observe.js";
 import { AgreementScan } from "./scan.js";
@@ -80,9 +81,31 @@ async function main() {
   const cfg = serviceConfig();
   if (!cfg.keeper) throw new Error("set KEEPER_ACCOUNT and KEEPER_KEY (or run make serve and ACCORD_NETWORK=sandbox)");
   const reader = new Accord({ network: cfg.network, factory: cfg.factory, rpc: cfg.rpc });
-  const accord = reader.withSigner(new KeySigner(cfg.keeper.account, cfg.keeper.key, reader.chain));
+  const signer = new KeySigner(cfg.keeper.account, cfg.keeper.key, reader.chain);
+  const accord = reader.withSigner(signer);
   console.log(`accord keeper · ${cfg.network} · factory ${cfg.factory} · as ${cfg.keeper.account}`);
   const ask = cfg.observer ? observerFor(cfg.observer) : undefined;
+  const observerAt = cfg.observer ? (cfg.observer.kind === "local" ? cfg.observer.url : `${cfg.observer.api}/call/${cfg.observer.owner}/${cfg.observer.project}`) : null;
+
+  // The receipt log (INTERFACES.md 15a): what this keeper runs as is sealed at boot when it changed, and the log's
+  // head is checkpointed on the notary contract when ACCORD_NOTARY names one (testnet: deploy contracts/notary).
+  const notary = process.env.ACCORD_NOTARY?.trim() || null;
+  const everySecs = Number(process.env.RECEIPT_CHECKPOINT_SECS ?? 600);
+  await receipts.sealConfig("service:keeper#config", "params", {
+    network: cfg.network, factory: cfg.factory, account: cfg.keeper.account, public_key: signer.publicKey,
+    observer: observerAt, loop_ms: LOOP_MS, notary, checkpoint_secs: notary ? everySecs : null,
+  }, { service: "keeper", account: cfg.keeper.account, public_key: signer.publicKey })
+    .then((e) => e && console.log(`  receipts  config sealed · seq ${e.seq} · ${e.entry_hash.slice(0, 12)}…`))
+    .catch((e: Error) => console.error(`  receipts  config not sealed: ${e.message}`));
+  const checkpoints = notary
+    ? new LogCheckpointer(OPS_LOG, everySecs * 1000, {
+      head: (log) => receipts.head(log),
+      last: async (log) => (await receipts.checkpoints(log)).at(-1) ?? null,
+      checkpoint: (c) => checkpointLog(signer, notary, c),
+      record: (c) => receipts.recordCheckpoint(c),
+    })
+    : null;
+  console.log(notary ? `  receipts  checkpoints on ${notary} every ${everySecs} s` : "  receipts  checkpoints off: set ACCORD_NOTARY");
   console.log(cfg.observer
     ? `  observer  ${cfg.observer.kind === "local" ? cfg.observer.url : `${cfg.observer.api}/call/${cfg.observer.owner}/${cfg.observer.project}`}`
     : "  observer  polling off: set OUTLAYER_OWNER and OUTLAYER_PAYMENT_KEY (docs/build/BLOCKED.md, probe 0.3)");
@@ -115,6 +138,11 @@ async function main() {
       failed = true;
       busy = isRpcBusy(e);
       console.error(`  keeper loop: ${(e as Error).message}`);
+    }
+    if (checkpoints && !busy) {
+      await checkpoints.step()
+        .then((line) => line && console.log(`  ${line}`))
+        .catch((e: Error) => console.error(`  receipts  checkpoint failed: ${e.message}`));
     }
     const wait = scan.nextWait(busy);
     if (busy) console.error(`  keeper loop: the NEAR RPC is busy; next pass in ${Math.round(wait / 1000)} s`);
