@@ -1344,7 +1344,7 @@ Not fixed and stated: the relayer and the agent service each keep their own nonc
   - `verify: 7 checks ok`.
 - **Not done.** `accord-usdc.testnet` stays on release 7: its owner key is not on this machine. Section 43's other limits stand (receipts without the evidence file, factory events outside receipts, x5c chains not walked).
 
-## 44. Black Box: one agreement's records as one recording (14 Dec 2026)
+## 45. Black Box: one agreement's records as one recording (14 Dec 2026)
 
 - **Why.** Receipts (section 41) prove one on-chain event each and the receipt log (section 42) proves what Accord's services sealed off chain, but nothing put them together: to see what an agent did in an agreement, and check it, a reader had to collect receipts one by one and could not see the agent's own records at all. The owner asked for a "Black Box for AI verification" on useaccord.tech that people can see and show.
 - **Decision.** A recording (`accord.blackbox.v1`, INTERFACES.md 16a) is the agreement's receipts plus a slice of the receipt log, checked entry by entry with the verifiers that already exist; no new signer, no new log, no contract change, and no other product's code or SDK. The website's `/blackbox/<agreement>` assembles one in the browser from the app's public routes (or loads the example file it serves) and checks it there; `accord blackbox build|verify` does the same from a terminal; the export is the exact file that was checked.
