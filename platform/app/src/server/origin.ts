@@ -7,7 +7,7 @@
 // cross-origin request without a CORS preflight, which the app never approves, so trusting it keeps CSRF out.
 // ACCORD_PUBLIC_HOSTS (comma-separated) adds the site's public hosts explicitly.
 
-import { PUBLIC_HOSTS as DEFAULT_PUBLIC_HOSTS } from "@/lib/publicHosts";
+import { PUBLIC_HOSTS as DEFAULT_PUBLIC_HOSTS } from "../lib/publicHosts";
 
 export function siteHosts(req: Request): Set<string> {
   const hosts = new Set<string>();
