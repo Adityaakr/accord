@@ -325,3 +325,227 @@ fn audit_owner_methods_need_one_yocto() {
     ctx("owner.testnet", NearToken::from_yoctonear(1), vec![]);
     f.set_config(cfg);
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Factory governance on the record (13 Dec 2026, DECISIONS.md section 40). The owner's changes that decide what
+// every new agreement runs each emit an event, and each needs a full-access key.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// The `data` of every `accord` event the last call logged with this name.
+fn events(name: &str) -> Vec<Value> {
+    near_sdk::test_utils::get_logs()
+        .iter()
+        .filter_map(|l| l.strip_prefix("EVENT_JSON:"))
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .filter(|e| e["standard"] == "accord" && e["event"] == name)
+        .map(|e| e["data"][0].clone())
+        .collect()
+}
+
+fn one_yocto_refused(f: &mut dyn FnMut()) -> bool {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(_) => false,
+        Err(e) => e
+            .downcast_ref::<String>()
+            .is_some_and(|m| m.contains("1 yoctoNEAR")),
+    }
+}
+
+fn panics(f: &mut dyn FnMut()) -> bool {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err()
+}
+
+fn release(version: u32, model: &str) -> Release {
+    Release {
+        version,
+        mode: ReleaseMode::Global,
+        code_hash: Base58CryptoHash::from([version as u8; 32]),
+        sealed_table: JobRelease {
+            project: "owner/accord-sealed-table".into(),
+            wasm_hash: format!("sealed{version}"),
+            signing_pubkey: KEY.parse().unwrap(),
+            pubkey_task_id: 10,
+        },
+        payee: jr(),
+        observer: jr(),
+        mandate_pubkey: "03".repeat(33),
+        model: model.into(),
+        published_at: 0,
+    }
+}
+
+/// Switching the current release is the one place the model and the job builds change for every new agreement.
+/// It was silent and needed no deposit; it now takes exactly 1 yoctoNEAR and emits `current_release_set` with the
+/// whole release and the version it replaced.
+#[test]
+fn governance_set_current_release_needs_one_yocto_and_emits_the_release() {
+    let mut f = factory();
+    f.releases.insert(2, release(2, "z-ai/glm-next"));
+
+    ctx("owner.testnet", NearToken::from_near(0), vec![]);
+    assert!(one_yocto_refused(&mut || f.set_current_release(2)));
+    assert_eq!(
+        f.current,
+        Some(1),
+        "a call without the deposit changed nothing"
+    );
+
+    ctx("mallory.testnet", NearToken::from_yoctonear(1), vec![]);
+    assert!(panics(&mut || f.set_current_release(2)), "only the owner");
+
+    ctx("owner.testnet", NearToken::from_yoctonear(1), vec![]);
+    assert!(panics(&mut || f.set_current_release(9)), "unknown release");
+
+    ctx("owner.testnet", NearToken::from_yoctonear(1), vec![]);
+    f.set_current_release(2);
+    assert_eq!(f.current, Some(2));
+    let ev = events("current_release_set");
+    assert_eq!(ev.len(), 1);
+    let e = &ev[0];
+    assert_eq!(e["version"], 2);
+    assert_eq!(e["previous"], 1);
+    assert_eq!(e["model"], "z-ai/glm-next");
+    assert_eq!(e["mode"], "Global");
+    assert_eq!(
+        e["code_hash"],
+        json!(Base58CryptoHash::from([2u8; 32])),
+        "the agreement code new deals get"
+    );
+    assert_eq!(e["mandate_pubkey"], "03".repeat(33));
+    assert_eq!(e["sealed_table"]["wasm_hash"], "sealed2");
+    assert_eq!(e["sealed_table"]["project"], "owner/accord-sealed-table");
+    assert_eq!(e["sealed_table"]["signing_pubkey"], KEY);
+    assert_eq!(e["sealed_table"]["pubkey_task_id"], 10);
+    assert_eq!(e["payee"]["wasm_hash"], "w");
+    assert_eq!(e["observer"]["wasm_hash"], "w");
+
+    // The first switch on a fresh factory names no previous release.
+    f.current = None;
+    ctx("owner.testnet", NearToken::from_yoctonear(1), vec![]);
+    f.set_current_release(1);
+    assert_eq!(events("current_release_set")[0]["previous"], Value::Null);
+}
+
+/// The keeper, the OutLayer account, the token, the creation deposit and the demo switch decide who drives and runs
+/// every new agreement. `set_config` changed them with no event; it now emits `config_set` with the config before
+/// and after.
+#[test]
+fn governance_set_config_emits_before_and_after() {
+    let mut f = factory();
+    let before = f.config.clone();
+    let mut after = before.clone();
+    after.keeper = acc("keeper2.testnet");
+    after.outlayer = acc("outlayer2.testnet");
+    after.demo_allowed = false;
+
+    ctx("owner.testnet", NearToken::from_yoctonear(1), vec![]);
+    f.set_config(after.clone());
+    let ev = events("config_set");
+    assert_eq!(ev.len(), 1);
+    assert_eq!(ev[0]["before"], json!(before));
+    assert_eq!(ev[0]["after"], json!(after));
+    assert_eq!(ev[0]["before"]["keeper"], "keeper.testnet");
+    assert_eq!(ev[0]["after"]["keeper"], "keeper2.testnet");
+    assert_eq!(ev[0]["after"]["outlayer"], "outlayer2.testnet");
+    assert_eq!(ev[0]["after"]["demo_allowed"], false);
+    assert_eq!(f.config.keeper, acc("keeper2.testnet"));
+
+    // A refused change leaves no event.
+    let mut stolen = after.clone();
+    stolen.owner = acc("mallory.testnet");
+    ctx("owner.testnet", NearToken::from_yoctonear(1), vec![]);
+    assert!(panics(&mut || f.set_config(stolen.clone())), "owner fixed");
+    ctx("mallory.testnet", NearToken::from_yoctonear(1), vec![]);
+    assert!(
+        panics(&mut || f.set_config(after.clone())),
+        "only the owner"
+    );
+}
+
+/// Unblocking an account takes it off the curated list every agreement's buyer reads; it now needs a full-access key,
+/// like `block_recipient`.
+#[test]
+fn governance_unblock_recipient_needs_one_yocto() {
+    let mut f = factory();
+    ctx("owner.testnet", NearToken::from_yoctonear(1), vec![]);
+    f.block_recipient(acc("scam.testnet"), "https://evidence".into());
+    assert!(f.blocked(acc("scam.testnet")).is_some());
+
+    ctx("owner.testnet", NearToken::from_near(0), vec![]);
+    assert!(one_yocto_refused(
+        &mut || f.unblock_recipient(acc("scam.testnet"))
+    ));
+    assert!(f.blocked(acc("scam.testnet")).is_some(), "still blocked");
+
+    ctx("mallory.testnet", NearToken::from_yoctonear(1), vec![]);
+    assert!(panics(&mut || f.unblock_recipient(acc("scam.testnet"))));
+
+    ctx("owner.testnet", NearToken::from_yoctonear(1), vec![]);
+    f.unblock_recipient(acc("scam.testnet"));
+    assert!(f.blocked(acc("scam.testnet")).is_none());
+    assert_eq!(events("recipient_unblocked")[0]["account"], "scam.testnet");
+}
+
+/// `release_published` named only the version, mode and code hash; the model and the job builds were readable from
+/// state alone. It now carries the model, the mandate key and each job's project, wasm hash, signing key and
+/// `pubkey` task id, the same data as `release(version)`.
+#[test]
+fn governance_release_published_names_the_model_and_job_builds() {
+    let mut f = factory();
+    for (job, wasm_hash, mandate) in [
+        ("sealed_table", "aa11", Some("02".repeat(33))),
+        ("payee", "bb22", None),
+        ("observer", "cc33", None),
+    ] {
+        f.pending.insert(
+            job.into(),
+            PendingJob {
+                project: format!("owner/accord-{job}"),
+                wasm_hash: wasm_hash.into(),
+                signing_pubkey: KEY.parse().unwrap(),
+                mandate_pubkey: mandate,
+                output: "{}".into(),
+            },
+        );
+    }
+    ctx("owner.testnet", NearToken::from_yoctonear(1), vec![]);
+    f.publish_release(
+        2,
+        ReleaseMode::Global,
+        Base58CryptoHash::from([7u8; 32]),
+        None,
+        TaskIds {
+            sealed_table: 101,
+            payee: 102,
+            observer: 103,
+        },
+        "z-ai/glm-5.3-flash".into(),
+    );
+    let ev = events("release_published");
+    assert_eq!(ev.len(), 1);
+    let e = &ev[0];
+    assert_eq!(e["version"], 2);
+    assert_eq!(e["mode"], "Global");
+    assert_eq!(e["code_hash"], json!(Base58CryptoHash::from([7u8; 32])));
+    assert_eq!(e["model"], "z-ai/glm-5.3-flash");
+    assert_eq!(e["mandate_pubkey"], "02".repeat(33));
+    for (job, wasm_hash, task) in [
+        ("sealed_table", "aa11", 101),
+        ("payee", "bb22", 102),
+        ("observer", "cc33", 103),
+    ] {
+        assert_eq!(e[job]["project"], format!("owner/accord-{job}"));
+        assert_eq!(e[job]["wasm_hash"], wasm_hash);
+        assert_eq!(e[job]["signing_pubkey"], KEY);
+        assert_eq!(e[job]["pubkey_task_id"], task);
+    }
+    // The event is the stored release, field for field (bar `published_at`, which the event's block gives).
+    let mut stored = json!(f.release(2).unwrap());
+    stored.as_object_mut().unwrap().remove("published_at");
+    assert_eq!(e, &stored);
+    assert!(
+        events("current_release_set").is_empty(),
+        "publishing does not switch"
+    );
+    assert_eq!(f.current, Some(1));
+}

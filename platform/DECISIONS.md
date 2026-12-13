@@ -1172,3 +1172,39 @@ Not fixed and stated: the relayer and the agent service each keep their own nonc
   (`https://test.rpc.fastnear.com?apiKey=<key>`; FastNEAR documents the key for higher limits,
   https://builder-docs.fastnear.com/docs/rpc-api/api-key) would take the free per-IP limit out of the path; it is a
   Railway variable and an account decision, not made here. Logs print only the host, never the key.
+
+## 40. Factory governance on the record (13 Dec 2026)
+
+- **What was silent.** The factory owner decides what every new agreement runs, and two of those decisions left no
+  event. `set_current_release` picks the agreement code, the three job builds and the model for new agreements. It
+  wrote state only, and unlike `publish_release` it took no deposit, so a function-call key on the owner account
+  could call it. `set_config` changes the keeper, the OutLayer account, the token, the creation deposit and the demo
+  switch, with no event. `release_published` named only `version, mode, code_hash`, so the model and the job builds
+  were readable from state alone. `unblock_recipient` took no deposit either, unlike `block_recipient`.
+- **The change** (`contracts/factory/src/lib.rs`, no change to the factory's state layout):
+  - `set_current_release` takes exactly 1 yoctoNEAR and emits `current_release_set`: the release's `version, mode,
+    code_hash, model, mandate_pubkey` and each job's `{project, wasm_hash, signing_pubkey, pubkey_task_id}`, plus
+    `previous` (the version it replaced, or `null`).
+  - `set_config` emits `config_set` with the whole config `before` and `after`.
+  - `release_published` carries the same release fields as `current_release_set` (the stored release bar
+    `published_at`, which the event's block gives).
+  - `unblock_recipient` takes exactly 1 yoctoNEAR.
+  - Tests: `factory/src/review_tests.rs`, the four `governance_*` cases. `scripts/deploy-testnet.ts` and the sandbox
+    harness (`tests/src/lib.rs`) attach the 1 yoctoNEAR to `set_current_release`.
+- **Agreements are untouched.** The factory cannot change an existing agreement, and the agreement code, the releases
+  and the job builds are the same: release 7 stays current. Only the factory account's own code changes.
+- **accord-v2.testnet, 13 Dec 2026.** `make wasm`, then `scripts/deploy-testnet.ts` with `RELEASE_MODE=global
+  RELEASE_VERSION=7`:
+  - factory code `ES9rwM2J…` → `BGtg5gn1…` (state kept): tx `HzpPWJ7LXyPpancvRvCdho8dZZcKh5JpQmrkm3x2naoF`;
+  - `set_current_release(7)` with 1 yoctoNEAR: tx `7c3PofR8NAakmXxb1dUgbjrd6BJdj5PE4p3vJSomq5GS`. Its log is the first
+    `current_release_set` (`1010` bytes): release 7, `code_hash` `HTzLMKPJ…`, model `z-ai/glm-5.3-flash`, sealed table
+    wasm `76f11310…` (task `116348`), payee `12b7f0e9…` (`116350`), observer `9e54b086…` (`116353`), `previous: 7`.
+  - After it: `config()` and `current_release()` read as before; `make verify DEAL=a106.accord-v2.testnet` prints
+    `verify: 7 checks ok`, as it did just before the redeploy.
+  - A new deal on the new factory code: `platform/app/e2e/try-without-wallet.mjs` against https://useaccord.tech/app
+    opened `a151.accord-v2.testnet` (release 7) at `20 s`, sealed, approved, paid item 1 with no click at `138 s`,
+    refused a redirect `ERR_PAYEE_MISMATCH` at `190 s`, revoked at `203 s` and finished at `249 s`, the faucet getting
+    back `2.191` NEAR and `68.00` tUSDC. `make verify DEAL=a151.accord-v2.testnet` prints `verify: 7 checks ok`.
+- **accord-usdc.testnet: not redeployed, awaiting the owner's key.** It keeps the earlier factory code (`ES9rwM2J…`),
+  so its owner calls there still emit no `current_release_set` or `config_set` event. Once the owner runs the same
+  command with `ACCORD_FACTORY=accord-usdc.testnet` and that factory's key, it has the same code.
