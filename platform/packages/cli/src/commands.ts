@@ -498,7 +498,7 @@ const logCmd: Handler = async (ctx) => {
   out.push(line("signature", r.domains.signature));
   out.push(line("chain", r.domains.chain));
   out.push(line("anchor", r.anchored ? `${r.domains.anchor} · checkpoint at ${r.anchored.seq}${notary ? ` on ${notary}` : ""}` : notary ? `${r.domains.anchor} · no checkpoint reached` : `${r.domains.anchor} · no checkpoint given (--notary)`));
-  for (const p of r.problems.slice(0, 10)) out.push(line(`  ${p.domain} ${p.seq}`, p.detail));
+  for (const p of r.problems.slice(0, 10)) out.push(`    ${p.domain} ${p.seq}: ${p.detail}`);
   out.push(`log: ${r.ok ? "ok" : "failed"} · ${r.entries} ${r.entries === 1 ? "entry" : "entries"}${r.head ? ` · head ${r.head.slice(0, 16)}…` : ""}`);
   ctx.out.block(out, r);
   return r.ok ? 0 : 1;

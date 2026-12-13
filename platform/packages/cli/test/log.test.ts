@@ -76,4 +76,18 @@ describe("accord log verify", () => {
     expect(j.domains).toMatchObject({ anchor: "fail", chain: "pass" });
     expect(j.problems).toContainEqual(expect.objectContaining({ seq: 3, domain: "anchor" }));
   });
+
+  it("takes --require-signatures as a flag with no value, anywhere on the line", async () => {
+    // usage: `accord log verify <file> ... [--require-signatures]`; an unsigned entry must then fail the signature domain
+    const unsigned = [chainEntry("accord-ops", null, sealRecord({ schema: "accord.action.v1", kind: "t", ref: "r0", data: 0, actor: { service: "t" }, at: "2026-12-13T00:00:00.000Z" }, null))];
+    const files = { "u.jsonl": JSON.stringify(unsigned[0]) };
+    expect((await cli(["log", "verify", "u.jsonl"], files)).code).toBe(0);
+    const last = await cli(["log", "verify", "u.jsonl", "--require-signatures"], files);
+    expect(last.err).not.toContain("needs a value");
+    expect(last.code).toBe(1);
+    expect(last.out).toMatch(/signature +fail/);
+    const first = await cli(["log", "verify", "--require-signatures", "u.jsonl"], files);
+    expect(first.code).toBe(1);
+    expect(first.out).toMatch(/signature +fail/);
+  });
 });
