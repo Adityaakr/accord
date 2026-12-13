@@ -7,6 +7,7 @@ import type { Accord } from "./accord.js";
 import { fromBase64 } from "./bytes.js";
 import { preflightApprovalMessage, verifyNep413 } from "./nep413.js";
 import { baseDecode } from "near-api-js";
+import { AccountDoesNotExistError } from "near-api-js/rpc-errors";
 
 const baseDecodeKey = (publicKey: string) => {
   const b = baseDecode(publicKey.replace(/^ed25519:/, ""));
@@ -168,10 +169,10 @@ export async function approvalIsBuyers(a: StoredApproval, agreement: string, rec
   let sig: Uint8Array;
   try { sig = fromBase64(a.signature); } catch { return false; }
   if (!verifyNep413(a.public_key, message, agreement, sha256(utf8ToBytes(message)), sig)) return false;
-  const keys = await accessKeys(buyer).catch(() => null);
+  const keys = await accessKeys(buyer).catch((e: unknown) => (e instanceof AccountDoesNotExistError ? [] : null));
   if (keys === null || keys.length === 0) {
     // an implicit account (64 hex) is its ed25519 key; before it is funded it has no keys on chain
-    return /^[0-9a-f]{64}$/.test(buyer) && keys !== null && implicitKeyHex(a.public_key) === buyer;
+    return keys !== null && /^[0-9a-f]{64}$/.test(buyer) && implicitKeyHex(a.public_key) === buyer;
   }
   return keys.some((k) => k.public_key === a.public_key && k.access_key.permission === "FullAccess");
 }

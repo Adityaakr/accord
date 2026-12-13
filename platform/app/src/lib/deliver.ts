@@ -4,6 +4,7 @@
 // leaves it), with the URI where the buyer can fetch it.
 import { demoDelivery, demoDeliveryPath, sha256Hex } from "@accord/sdk";
 import { BASE_PATH, withBase } from "./basePath";
+import { PUBLIC_HOSTS } from "./publicHosts";
 
 /** The contract refuses a longer URI (`ERR_TOO_LARGE`, contracts/agreement/src/evidence.rs). */
 export const MAX_URI = 300;
@@ -23,9 +24,14 @@ export function fileEvidenceHash(bytes: Uint8Array): string {
 /** This app's delivery routes (after its base path), which serve only the demo vendor's document. */
 const APP_DELIVERY_PATH = /^(\/api)?\/deliveries\/[^/]+\/[^/]+\/?$/;
 
-/** True when `url` is this app's own delivery route: on the app's host (or the site that redirects into it), with or without the base path. */
+/**
+ * True when `url` is this app's own delivery route: its host is the current origin's or one of the app's public hosts
+ * (PUBLIC_HOSTS), and its path, with or without the base path, is `/deliveries/<agreement>/<item>` or
+ * `/api/deliveries/<agreement>/<item>`.
+ */
 function isAppDeliveryUrl(url: URL, appOrigin: string): boolean {
-  if (url.host !== new URL(appOrigin).host) return false;
+  const host = url.host.toLowerCase();
+  if (host !== new URL(appOrigin).host.toLowerCase() && !PUBLIC_HOSTS.includes(host)) return false;
   const p = url.pathname;
   const path = BASE_PATH && (p === BASE_PATH || p.startsWith(BASE_PATH + "/")) ? p.slice(BASE_PATH.length) : p;
   return APP_DELIVERY_PATH.test(path);

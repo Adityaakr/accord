@@ -24,6 +24,8 @@ describe("deliver evidence", () => {
     for (const u of [`${ORIGIN}/app/deliveries/${AG}/0`, `${ORIGIN}/deliveries/${AG}/0`, `${ORIGIN}/app/api/deliveries/a7.accord-v2.testnet/3`, demoEvidence(AG, 2, ORIGIN).uri]) {
       expect(uriProblem(u, ORIGIN), u).toMatch(/this app does not host vendor files/);
     }
+    expect(uriProblem(`${ORIGIN}/app/api/deliveries/${AG}/0`, "https://useaccord.tech")).toMatch(/this app does not host vendor files/);
+    expect(uriProblem(`https://www.useaccord.tech/deliveries/${AG}/0`, ORIGIN)).toMatch(/this app does not host vendor files/);
   });
   it("accepts an http(s) URL the contract takes and says why it would not", () => {
     expect(uriProblem("https://files.vendor.example/deliveries/item-0.pdf", ORIGIN)).toBeNull();
