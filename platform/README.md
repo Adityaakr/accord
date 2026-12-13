@@ -248,6 +248,8 @@ Preflight on testnet: three of its signals, `age_days`, `tx_30d` and `code_chang
 
 The app's server never sees a mandate and no route accepts one (`app/tests/no-mandate-routes.test.ts` fails if one does). It stores only the `/try` inbox, the buyer's signed approvals of warned recipients, demo-domain registrations, the `/try` rooms and service heartbeats; see `app/src/server/README.md`.
 
+What changes off chain (the agent's, keeper's and relayer's configuration, the tender draft's model call, the demo agent's decisions, org role changes) is sealed into an append-only, hash-chained receipt log whose head the keeper checkpoints on NEAR (`contracts/notary`). Its records hold hashes, account ids and outcomes, never a mandate, a prompt or a message. `make receipt-log` checks it; `accord log verify <file>` checks an export offline. What it proves and what it does not: [`docs/receipt-log.md`](../docs/receipt-log.md).
+
 ## How NEAR is used
 
 | NEAR feature | What it does here | File |

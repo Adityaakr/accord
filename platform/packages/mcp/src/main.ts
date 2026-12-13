@@ -10,6 +10,7 @@ import { realDeps } from "./deps.js";
 import { loadDotEnv, secretValues } from "./env.js";
 import { buildServer } from "./server.js";
 import { envFlags, toolsFor } from "./tools.js";
+import { receiptLogFromEnv } from "./receipts.js";
 
 const env = process.env as Record<string, string | undefined>;
 loadDotEnv(env, [process.cwd(), dirname(fileURLToPath(import.meta.url))]);
@@ -25,6 +26,20 @@ const flags = envFlags(env);
 const secrets = secretValues(env);
 const log = (t: string) => process.stderr.write(`${t}\n`);
 log(`accord-mcp · ${toolsFor(flags).length} tools · agent ${deps.agent ? `${deps.agent.agreement} key ${deps.agent.publicKey}` : "off"} · principal ${deps.principal?.account ?? "off"}`);
+
+// The receipt log (ACCORD_RECEIPT_LOG): this server's tool configuration, sealed when it changed since the last start.
+const receiptLog = receiptLogFromEnv(env);
+if (receiptLog) {
+  const actor = { service: "mcp", ...(deps.agent ? { account: deps.agent.agreement, public_key: deps.agent.publicKey } : {}) };
+  const model = env.ACCORD_AGENT_MODEL?.trim() || null;
+  deps.receiptLog = { append: (r) => receiptLog.append(r), actor, model };
+  const sealed = await receiptLog.sealConfig(`mcp:${deps.agent?.publicKey ?? "keyless"}#tools`, {
+    tools: toolsFor(flags).map((t) => t.name), model,
+    agent: deps.agent ? { agreement: deps.agent.agreement, public_key: deps.agent.publicKey } : null,
+    principal: deps.principal?.account ?? null, bidder: deps.bidder?.id ?? null,
+  }, actor);
+  log(`accord-mcp · receipt log in ${receiptLog.file}${sealed ? ` · configuration sealed at ${sealed.seq}` : ""}`);
+}
 
 const httpPort = flag("http");
 if (httpPort === undefined) {

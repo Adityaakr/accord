@@ -34,6 +34,7 @@ jobs: ; @cargo build -q --release --locked --target wasm32-wasip2 -p accord-seal
 check-deploy: wasm jobs ; @npx tsx scripts/check-deploy.ts
 deploy-testnet: wasm ; @npx tsx scripts/deploy-testnet.ts
 deploy-tender: ; @npx tsx scripts/deploy-tender.ts
+deploy-notary: wasm ; @npx tsx scripts/deploy-notary.ts
 negotiate: ; @$(LIVE) negotiate
 approve: ; @$(LIVE) approve
 fund: ; @$(LIVE) fund
@@ -52,6 +53,8 @@ verify: ; @pnpm --silent --filter @accord/cli dev -- verify --agreement $(DEAL)
 demo: ; @$(LIVE) demo
 tender: ; @$(LIVE) tender
 usage: ; @node scripts/usage.mjs
+# The receipt log (INTERFACES.md 15a) from the store, checked; OUT=<file> also exports it as JSON lines.
+receipt-log: ; @pnpm --silent --filter @accord/keeper exec tsx src/receipt-log.ts
 tender-sim: ; @cargo test -q -p accord-tender-board simulation -- --nocapture 2>&1 | grep -v "EVENT_JSON\|^running\|^$$\|^\.$$"
 tlock-bundle: ; @sh scripts/tlock-bundle/build.sh
 finish: ; @DEAL=$(DEAL) $(LIVE) finish

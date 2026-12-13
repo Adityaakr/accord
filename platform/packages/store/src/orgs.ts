@@ -4,7 +4,9 @@
 // stored as the sha256 of its token only, so the stored data cannot be turned back into a working link.
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { commitValue } from "@accord/sdk";
 import type pg from "pg";
+import type { ReceiptLog } from "./receiptlog.js";
 
 export const ROLES = ["admin", "negotiator", "approver", "treasurer", "guardian", "operator", "viewer"] as const;
 export type OrgRole = (typeof ROLES)[number];
@@ -56,6 +58,8 @@ export interface Backend {
   db(): Promise<pg.Pool | null>;
   read(): OrgTables;
   mutate(f: (d: OrgTables) => void): void;
+  /** Where each audit entry is also sealed, hash-chained with everything else the app records. */
+  receipts?: ReceiptLog;
 }
 
 export class OrgError extends Error {
@@ -91,20 +95,47 @@ function inviteRow(r: Record<string, unknown>): Invite {
   };
 }
 
+/** An audit detail as sealed: an invitee's email address is replaced by its sha256, so the log carries no address. */
+function sealedDetail(detail: unknown): unknown {
+  if (!detail || typeof detail !== "object" || !("email" in detail)) return detail;
+  const { email, ...rest } = detail as Record<string, unknown>;
+  return { ...rest, email_sha256: typeof email === "string" ? createHash("sha256").update(email.trim().toLowerCase()).digest("hex") : null };
+}
+
+/** A member's role before and after an audited action, when the action changes one (null: removed or none yet). */
+function roleChange(actor: string, action: string, detail: unknown): { account: string; before: string | null; after: string | null } | null {
+  const d = (detail ?? {}) as Record<string, unknown>;
+  if (action === "member.role") return { account: String(d.account), before: String(d.from), after: String(d.to) };
+  if (action === "member.removed") return { account: String(d.account), before: String(d.role), after: null };
+  if (action === "invite.accepted") return { account: actor, before: null, after: String(d.role) };
+  return null;
+}
+
 export function orgs(b: Backend) {
   const t = (d: OrgTables) => {
     d.orgs ??= []; d.members ??= []; d.invites ??= []; d.audit ??= []; d.notifications ??= [];
     return d as Required<OrgTables>;
   };
 
+  // Append-only: Postgres refuses any update or delete of an audit row (and keeps them when an org is deleted), and
+  // every entry is sealed into the receipt log, so a role change cannot be rewritten after the fact unseen.
   async function log(orgId: string, actor: string, action: string, detail: unknown = null) {
     const p = await b.db();
     const id = randomUUID();
+    const at = new Date().toISOString();
     if (p) {
-      await p.query("insert into org_audit (id, org_id, actor, action, detail) values ($1, $2, $3, $4, $5)", [id, orgId, actor, action, JSON.stringify(detail)]);
-      return;
+      await p.query("insert into org_audit (id, org_id, at, actor, action, detail) values ($1, $2, $3, $4, $5, $6)", [id, orgId, at, actor, action, JSON.stringify(detail)]);
+    } else {
+      b.mutate((raw) => { t(raw).audit.push({ id, org_id: orgId, at, actor, action, detail }); });
     }
-    b.mutate((raw) => { t(raw).audit.push({ id, org_id: orgId, at: new Date().toISOString(), actor, action, detail }); });
+    const role = roleChange(actor, action, detail);
+    await b.receipts?.seal(role
+      ? {
+        schema: "accord.change.v1", kind: "agent-permission", ref: `org:${orgId}#member:${role.account}`,
+        before_hash: role.before === null ? null : commitValue({ role: role.before }), after_hash: commitValue({ role: role.after }),
+        after: { role: role.after, audit_id: id, action }, actor: { service: "app", account: actor }, at,
+      }
+      : { schema: "accord.action.v1", kind: "org.audit", ref: `org:${orgId}`, data: { audit_id: id, action, detail: sealedDetail(detail) }, actor: { service: "app", account: actor }, at });
   }
 
   async function membership(account: string): Promise<{ org: Org; member: Member } | null> {

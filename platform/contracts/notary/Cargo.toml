@@ -1,0 +1,17 @@
+[package]
+name = "accord-notary"
+description = "The receipt log's anchor: any account records every head it checkpoints of its own hash-chained logs, and every checkpoint is an event"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+near-sdk = "=5.30.0"
+serde_json.workspace = true
+
+[dev-dependencies]
+near-sdk = { version = "=5.30.0", features = ["unit-testing"] }

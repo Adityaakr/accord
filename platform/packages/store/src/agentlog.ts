@@ -3,9 +3,14 @@
 // come back. The chain stays the source of truth for results; this holds only the inputs the chain cannot show, so
 // the room's transcript can put "asked" and "meant" next to the act call and its event. No key, no mandate, no figure
 // that is not already on chain.
+//
+// Append-only: an outcome is written once, over `sending`, and never again (in Postgres a trigger refuses any other
+// update and every delete). The intent and the outcome are each sealed into the receipt log under
+// `agent_action:<id>`, so an edit to a row shows against its receipt.
 
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
+import type { ReceiptLog } from "./receiptlog.js";
 
 /** What made the agent act: the room's own poll ("auto"), the buyer's pay button, or the redirect demonstration. */
 export type AgentTrigger = "auto" | "pay" | "attack";
@@ -38,6 +43,8 @@ export interface AgentLogBackend {
   db(): Promise<pg.Pool | null>;
   read(): AgentLogTables;
   mutate(f: (d: AgentLogTables) => void): void;
+  /** Where each intent and outcome is also sealed (the record of truth; the rows are the readable copy). */
+  receipts?: ReceiptLog;
 }
 
 /** A file store keeps this many records per room; Postgres keeps them all and reads the newest. */
@@ -53,6 +60,13 @@ function row(r: Record<string, unknown>): AgentActionRecord {
 }
 
 export function agentLog(b: AgentLogBackend) {
+  const sealIntent = async (id: string, agreement: string, trigger: AgentTrigger, instruction: string, intent: AgentActionRecord["intent"]) => {
+    await b.receipts?.seal({
+      schema: "accord.action.v1", kind: "agent.intent", ref: `agent_action:${id}`,
+      data: { agreement, trigger, instruction, intent },
+      actor: { service: "app", account: agreement }, at: new Date().toISOString(),
+    });
+  };
   return {
     /** Writes the record before the agent signs, so a crash mid-send still leaves "sending" behind (and blocks a repeat). */
     async begin(r: Pick<AgentActionRecord, "agreement" | "trigger" | "instruction" | "intent">): Promise<string> {
@@ -64,6 +78,7 @@ export function agentLog(b: AgentLogBackend) {
           "insert into agent_actions (id, agreement, trigger, instruction, intent, outcome) values ($1, $2, $3, $4, $5, 'sending')",
           [id, r.agreement, r.trigger, instruction, JSON.stringify(r.intent)],
         );
+        await sealIntent(id, r.agreement, r.trigger, instruction, r.intent);
         return id;
       }
       b.mutate((d) => {
@@ -75,20 +90,36 @@ export function agentLog(b: AgentLogBackend) {
           d.agentActions = list.filter((x) => !drop.has(x.id));
         }
       });
+      await sealIntent(id, r.agreement, r.trigger, instruction, r.intent);
       return id;
     },
 
-    /** What came back: the transaction and its outcome. */
-    async finish(id: string, f: { outcome: string; code?: string | null; tx_hash?: string | null }): Promise<void> {
+    /** What came back: the transaction and its outcome, written once. False when the record already had one. */
+    async finish(id: string, f: { outcome: string; code?: string | null; tx_hash?: string | null }): Promise<boolean> {
       const p = await b.db();
+      let agreement: string | undefined;
       if (p) {
-        await p.query("update agent_actions set outcome = $2, code = $3, tx_hash = $4 where id = $1", [id, f.outcome, f.code ?? null, f.tx_hash ?? null]);
-        return;
+        const r = await p.query(
+          "update agent_actions set outcome = $2, code = $3, tx_hash = $4 where id = $1 and outcome = 'sending' returning agreement",
+          [id, f.outcome, f.code ?? null, f.tx_hash ?? null],
+        );
+        agreement = (r.rows[0] as { agreement?: string } | undefined)?.agreement;
+      } else {
+        b.mutate((d) => {
+          const r = (d.agentActions ?? []).find((x) => x.id === id && x.outcome === "sending");
+          if (r) {
+            Object.assign(r, { outcome: f.outcome, code: f.code ?? null, tx_hash: f.tx_hash ?? null });
+            agreement = r.agreement;
+          }
+        });
       }
-      b.mutate((d) => {
-        const r = (d.agentActions ?? []).find((x) => x.id === id);
-        if (r) Object.assign(r, { outcome: f.outcome, code: f.code ?? null, tx_hash: f.tx_hash ?? null });
+      if (agreement === undefined) return false;
+      await b.receipts?.seal({
+        schema: "accord.action.v1", kind: "agent.outcome", ref: `agent_action:${id}`,
+        data: { agreement, outcome: f.outcome, code: f.code ?? null, tx_hash: f.tx_hash ?? null },
+        actor: { service: "app", account: agreement }, at: new Date().toISOString(),
       });
+      return true;
     },
 
     /** The room's records, oldest first. */

@@ -3,7 +3,7 @@
 
 import { FUNDING_SOURCES, NotAnAgreementError, fundingQuotes, guardedPay, isFundingSource, type FundingQuote, type FundingSource, pluralCount, sha256Hex, type AgreementClient, type CreateArgs, type Kind, type Mandate, type Params,
   type PreflightResult, type TxResult, type VerifyReport, formatVerdict, receiptFile, receiptsIn, verifyReceipt,
-  type ReceiptBuilder } from "@accord/sdk";
+  type ReceiptBuilder, type LogCheckpoint, type LogEntry, verifyChain } from "@accord/sdk";
 import { tender } from "./tender.js";
 import { flagBool, flagInt, flagString, flagStrings, requireFlag, toInt, type ParsedArgs } from "./args.js";
 import { DEFAULT_ALLOWANCE, parseAmount, parseNear } from "./amount.js";
@@ -39,6 +39,8 @@ export interface Deps {
   writeSecretFile(path: string, content: string): Promise<void>;
   readText(path: string): Promise<string>;
   sleep(ms: number): Promise<void>;
+  /** Every head a notary contract holds for `account`'s log, oldest first (`accord log verify --notary`). */
+  readCheckpoints?(notary: string, account: string, log: string): Promise<LogCheckpoint[]>;
   /** NEAR Intents 1Click dry quotes (the SDK's fundingQuotes); injected in tests. */
   fundingQuotes?: typeof fundingQuotes;
   /** An `accord.receipt.v1` builder over an archival RPC (the SDK's ReceiptBuilder); `receipt build` only. */
@@ -471,6 +473,37 @@ const verifyCmd: Handler = async (ctx) => {
   return r.failed > 0 ? 1 : 0;
 };
 
+/**
+ * `accord log verify <file>`: a receipt log (INTERFACES.md 15a) checked offline, as JSON lines or one JSON array of
+ * entries; with `--notary <id> --account <a>` also against every head that account checkpointed on NEAR.
+ */
+const logCmd: Handler = async (ctx) => {
+  const [sub, file] = ctx.rest;
+  if (sub !== "verify" || !file) throw new Error("usage: accord log verify <file> [--log <name>] [--trust-key ed25519:…] [--require-signatures] [--notary <id> --account <a>]");
+  const text = (await ctx.deps.readText(file)).trim();
+  const all = (text.startsWith("[") ? JSON.parse(text) : text.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l))) as LogEntry[];
+  const name = flagString(ctx.args, "log") ?? all[0]?.log ?? "";
+  const entries = all.filter((e) => e.log === name);
+  const notary = flagString(ctx.args, "notary");
+  let checkpoints: LogCheckpoint[] = [];
+  if (notary) {
+    const account = requireFlag(ctx.args, "account");
+    if (!ctx.deps.readCheckpoints) throw new Error("reading the notary needs the network");
+    checkpoints = await ctx.deps.readCheckpoints(notary, account, name);
+  }
+  const trust = flagString(ctx.args, "trust-key");
+  const r = verifyChain(entries, { checkpoints, trustedKeys: trust ? trust.split(",") : [], requireSignatures: flagBool(ctx.args, "require-signatures") });
+  const out = [header("log verify", file, name)];
+  out.push(line("binding", r.domains.binding));
+  out.push(line("signature", r.domains.signature));
+  out.push(line("chain", r.domains.chain));
+  out.push(line("anchor", r.anchored ? `${r.domains.anchor} · checkpoint at ${r.anchored.seq}${notary ? ` on ${notary}` : ""}` : notary ? `${r.domains.anchor} · no checkpoint reached` : `${r.domains.anchor} · no checkpoint given (--notary)`));
+  for (const p of r.problems.slice(0, 10)) out.push(`    ${p.domain} ${p.seq}: ${p.detail}`);
+  out.push(`log: ${r.ok ? "ok" : "failed"} · ${r.entries} ${r.entries === 1 ? "entry" : "entries"}${r.head ? ` · head ${r.head.slice(0, 16)}…` : ""}`);
+  ctx.out.block(out, r);
+  return r.ok ? 0 : 1;
+};
+
 const sealedCheck: Handler = async (ctx) => {
   const role = needRole(ctx, "buyer", "vendor") as "buyer" | "vendor";
   const id = agreementId(ctx);
@@ -608,11 +641,11 @@ const receipt: Handler = async (ctx) => {
 
 export const COMMANDS: Record<string, Handler> = {
   create, seal, negotiate, approve, fund, recipient, deliver, accept, dispute, agent, pay, exception, period, claim,
-  close, withdraw, show, refusals, receipts, receipt, check, "fund-quote": fundQuote, verify: verifyCmd, "sealed-check": sealedCheck, watch, recycle, tender,
+  close, withdraw, show, refusals, receipts, receipt, check, "fund-quote": fundQuote, verify: verifyCmd, "sealed-check": sealedCheck, watch, recycle, tender, log: logCmd,
 };
 
 /** Commands that read only; they run without `--as`. */
-export const READ_ONLY = new Set(["show", "refusals", "receipts", "receipt", "check", "fund-quote", "verify", "watch"]);
+export const READ_ONLY = new Set(["show", "refusals", "receipts", "receipt", "check", "fund-quote", "verify", "watch", "log"]);
 
 export const USAGE = `accord <command> [--network testnet] [--factory <id>] [--as buyer|vendor|authority|agent|keeper] [--json] [--rpc <url>]
 
@@ -635,6 +668,8 @@ export const USAGE = `accord <command> [--network testnet] [--factory <id>] [--a
   receipt verify <file> [--trust-head <block hash>]... [--trust-producers <hash>]...   (offline: no RPC, no factory)
   sealed-check --agreement <a>                                (--as buyer|vendor)
   watch --agreement <a> [--interval <s>] [--count <n>]
+  log verify <file> [--log <name>] [--trust-key <k>] [--require-signatures] [--notary <id> --account <a>]
+                                                              (a receipt log, offline; anchored against the notary's checkpoints)
   recycle [--token <id>] [--to <account>] [--amount <x>]      (signs as RECIPIENT_ACCOUNT)
   tender list | show <job> | key | link <account> | bid <job> --price <USDC> --agent <label> [--account <you.testnet>] [--wait] [--deliver <cmd>]
          | reveal <job> | award <job> | work <job> --deliver <cmd>

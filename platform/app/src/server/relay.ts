@@ -15,7 +15,9 @@ import { RotatingRpcProvider, TENDER_BOARDS, isRpcBusy, rpcEndpoints, rpcRequest
 import { readWithin, settleWithin } from "./deadline";
 import { accord, config } from "./accord";
 import type { FactoryPair } from "./delegate";
-import { decodeSignedDelegate, isUnknownTx, readRelayed, rejectDelegate, type DecodedDelegate, type RelayRead, type RelayedTx } from "./delegate";
+import { decodeSignedDelegate, isUnknownTx, readRelayed, rejectDelegate, relayPolicyRecord, type DecodedDelegate, type RelayRead, type RelayedTx } from "./delegate";
+import { commitValue } from "@accord/sdk";
+import { receipts } from "./store";
 
 // NEAR_RPC_URL (one URL or a comma list) first, then the public testnet endpoints; rotates only on a rate limit or
 // a transport failure, so the relayed call's own errors reach the caller as they are (@accord/sdk RotatingRpcProvider).
@@ -26,6 +28,18 @@ function relayer(): Account {
   const id = process.env.RELAYER_ACCOUNT, key = process.env.RELAYER_KEY;
   if (!id || !key) throw new Error("the relayer is not configured");
   return new Account(id, rpc(), new KeyPairSigner(KeyPair.fromString(key as KeyPairString)));
+}
+
+/** The policy last sealed by this process; the store also skips one equal to the last sealed (INTERFACES.md 15a). */
+let sealedPolicy: string | null = null;
+function sealPolicy(p: { factory: string; token: string; pairs: FactoryPair[]; board?: string }) {
+  const account = relayerAccount();
+  const record = relayPolicyRecord(p, { account: account.accountId, public_key: KeyPair.fromString(process.env.RELAYER_KEY as KeyPairString).getPublicKey().toString() });
+  const hash = commitValue(record);
+  if (hash === sealedPolicy) return;
+  sealedPolicy = hash;
+  void receipts.sealConfig("service:relayer#policy", "policy", record, { service: "relayer", account: account.accountId })
+    .catch((e: Error) => { sealedPolicy = null; console.error(`relayer policy not sealed: ${e.message}`); });
 }
 
 async function height(): Promise<bigint> {
@@ -109,7 +123,9 @@ export async function relaySubmit(signedDelegate: string): Promise<{ hash: strin
   if (c.network !== "testnet") throw new Error("the relayer runs on testnet only");
   const d: DecodedDelegate = decodeSignedDelegate(signedDelegate);
   const [{ token }, pairs, h] = await readWithin(Promise.all([accord().config(), extraPairs(), height()]), VALIDATE_MS, "checking the relayed call");
-  const why = rejectDelegate(d, { factory: c.factory, token, pairs, height: h, board: process.env.TENDER_BOARD || TENDER_BOARDS.testnet });
+  const board = process.env.TENDER_BOARD || TENDER_BOARDS.testnet;
+  sealPolicy({ factory: c.factory, token, pairs, board });
+  const why = rejectDelegate(d, { factory: c.factory, token, pairs, height: h, board });
   if (why) throw Object.assign(new Error(why), { status: 400 });
   const left = () => Math.max(1_000, SUBMIT_DEADLINE_MS - (Date.now() - started));
   // nothing is broadcast unless the signed transaction (and so its hash) is ready inside the deadline

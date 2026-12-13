@@ -14,6 +14,8 @@ import { ALERT_SCHEMA, alertStore, type AlertTables } from "./alerts.js";
 import { TENDER_AGENT_SCHEMA, tenderAgentStore, type TenderAgentTables } from "./tenderagents.js";
 import { TENDER_TIMELOCK_SCHEMA, tenderTimelockStore, type TenderTimelockTables } from "./tendertimelocks.js";
 import { TENDER_WORK_SCHEMA, tenderWorkStore, type TenderWorkTables } from "./tenderwork.js";
+import { RECEIPT_LOG_SCHEMA, receiptLogStore, type ReceiptLogTables } from "./receiptlog.js";
+import { sha256Hex } from "@accord/sdk";
 
 export * from "./orgs.js";
 export * from "./agentlog.js";
@@ -21,6 +23,7 @@ export * from "./alerts.js";
 export * from "./tenderagents.js";
 export * from "./tendertimelocks.js";
 export * from "./tenderwork.js";
+export * from "./receiptlog.js";
 
 export interface InboxMessage {
   id: string;
@@ -63,7 +66,7 @@ create table if not exists faucet_grants (day date not null, kind text not null 
 create table if not exists faucet_days (day date primary key, open_yocto numeric not null, opened_at timestamptz not null default now());
 `;
 
-interface FileDb extends OrgTables, AgentLogTables, AlertTables, TenderAgentTables, TenderTimelockTables, TenderWorkTables {
+interface FileDb extends OrgTables, AgentLogTables, AlertTables, TenderAgentTables, TenderTimelockTables, TenderWorkTables, ReceiptLogTables {
   inbox: InboxMessage[];
   approvals: Approval[];
   demoVendors: DemoVendor[];
@@ -81,7 +84,7 @@ async function db(): Promise<pg.Pool | null> {
     // One multi-statement query is one transaction; the advisory lock makes processes that start together (app, agent,
     // keeper, parallel tests) create the schema one at a time: concurrent `create table if not exists` on a new table
     // otherwise fails with a duplicate key in pg_type.
-    ready = pool.query("select pg_advisory_xact_lock(4130414);" + SCHEMA + ORG_SCHEMA + AGENT_LOG_SCHEMA + ALERT_SCHEMA + TENDER_AGENT_SCHEMA + TENDER_TIMELOCK_SCHEMA + TENDER_WORK_SCHEMA).then(() => undefined);
+    ready = pool.query("select pg_advisory_xact_lock(4130414);" + SCHEMA + ORG_SCHEMA + AGENT_LOG_SCHEMA + ALERT_SCHEMA + TENDER_AGENT_SCHEMA + TENDER_TIMELOCK_SCHEMA + TENDER_WORK_SCHEMA + RECEIPT_LOG_SCHEMA).then(() => undefined);
   }
   await ready;
   return pool;
@@ -201,16 +204,41 @@ export async function unprocessed(limit = 20): Promise<InboxMessage[]> {
   return readFile().inbox.filter((m) => !m.processed_at).slice(0, limit);
 }
 
-export async function markProcessed(id: string, outcome: string, action: unknown, txHash: string | null) {
+/**
+ * Records what the agent decided for a message, once: a processed message is never changed again (a Postgres trigger
+ * refuses it), and the decision is sealed into the receipt log with a hash of the message it answered. False when the
+ * message was already processed.
+ */
+export async function markProcessed(id: string, outcome: string, action: unknown, txHash: string | null): Promise<boolean> {
   const p = await db();
+  let m: Pick<InboxMessage, "agreement" | "sender" | "subject" | "body" | "received_at"> | undefined;
   if (p) {
-    await p.query("update inbox_messages set processed_at = now(), outcome = $2, agent_action = $3, tx_hash = $4 where id = $1", [id, outcome, JSON.stringify(action), txHash]);
-    return;
+    const r = await p.query(
+      "update inbox_messages set processed_at = now(), outcome = $2, agent_action = $3, tx_hash = $4 where id = $1 and processed_at is null returning agreement, sender, subject, body, received_at",
+      [id, outcome, JSON.stringify(action), txHash],
+    );
+    const row = r.rows[0] as Record<string, unknown> | undefined;
+    if (row) m = { agreement: String(row.agreement), sender: String(row.sender), subject: String(row.subject), body: String(row.body), received_at: iso(row.received_at) };
+  } else {
+    mutate((d) => {
+      const x = d.inbox.find((y) => y.id === id && !y.processed_at);
+      if (x) {
+        Object.assign(x, { processed_at: new Date().toISOString(), outcome, agent_action: action, tx_hash: txHash });
+        m = x;
+      }
+    });
   }
-  mutate((d) => {
-    const m = d.inbox.find((x) => x.id === id);
-    if (m) Object.assign(m, { processed_at: new Date().toISOString(), outcome, agent_action: action, tx_hash: txHash });
+  if (!m) return false;
+  await receipts.seal({
+    schema: "accord.action.v1", kind: "inbox.decision", ref: `inbox:${id}`,
+    data: {
+      agreement: m.agreement, received_at: m.received_at, outcome, plan: action ?? null, tx_hash: txHash,
+      // the visitor's words stay in the inbox; the record holds their hash, enough to show which message was answered
+      message_hash: sha256Hex(`${m.sender}\n${m.subject}\n${m.body}`),
+    },
+    actor: { service: "agent" }, at: new Date().toISOString(),
   });
+  return true;
 }
 
 /** Adds one approval; the same signature twice is one row. Earlier approvals are kept, never overwritten. */
@@ -450,11 +478,14 @@ export async function faucetGrantsOn(day = faucetDay()): Promise<number | null> 
   return (r.rows[0] as { n: number }).n;
 }
 
+/** The append-only, hash-chained receipt log and its on-chain checkpoints (./receiptlog.ts). */
+export const receipts = receiptLogStore({ db, read: () => readFile(), mutate: (f) => mutate((d) => f(d)) });
+
 /** Organisations, members, roles, invitations and the audit log (./orgs.ts), on the same backend as the rest. */
-export const org = orgs({ db, read: () => readFile(), mutate: (f) => mutate((d) => f(d)) });
+export const org = orgs({ db, read: () => readFile(), mutate: (f) => mutate((d) => f(d)), receipts });
 
 /** The demo agent's record of what it was asked and meant to do in each test room (./agentlog.ts). */
-export const agentActions = agentLog({ db, read: () => readFile(), mutate: (f) => mutate((d) => f(d)) });
+export const agentActions = agentLog({ db, read: () => readFile(), mutate: (f) => mutate((d) => f(d)), receipts });
 
 /** Finance references, refusal alert channels, alerts and their deliveries, per organisation (./alerts.ts). */
 export const alerts = alertStore({ db, read: () => readFile(), mutate: (f) => mutate((d) => f(d)) });

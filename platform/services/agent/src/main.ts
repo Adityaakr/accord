@@ -3,8 +3,9 @@
 // process; logs print public keys. With the re-arm on (`AGENT_REARM=on`, the default on a local node) it also keeps
 // the public /try room open (ARCHITECTURE.md 11, `room.ts`).
 
-import { Accord, KeySigner, preflight, type AgreementClient } from "@accord/sdk";
-import { beat, markProcessed, unprocessedFor, type InboxMessage } from "@accord/store";
+import { readFileSync } from "node:fs";
+import { Accord, KeySigner, preflight, sha256Hex, type AgreementClient } from "@accord/sdk";
+import { beat, markProcessed, receipts, unprocessedFor, type InboxMessage } from "@accord/store";
 import { plan } from "./planner.js";
 import { serviceConfig } from "./config.js";
 import { TESTNET_REARM, type RearmConfig } from "./rearm.js";
@@ -59,12 +60,34 @@ async function handle(m: InboxMessage, deal: AgreementClient, reader: Accord, pr
   }
 }
 
+/**
+ * The receipt log (INTERFACES.md 15a): how this agent is configured, and the planner's rules (its source, the literal
+ * planner's equivalent of a prompt), each sealed at boot when it changed since the last one sealed. A failure to seal
+ * is logged and never stops the agent: the contract's gates, not this record, are what hold.
+ */
+async function sealConfig(config: Record<string, unknown>, publicKey?: string): Promise<void> {
+  const actor = { service: "agent", ...(publicKey ? { public_key: publicKey } : {}) };
+  let source: string | null = null;
+  try {
+    source = sha256Hex(readFileSync(new URL("./planner.ts", import.meta.url), "utf8"));
+  } catch {
+    // run from a build without the source next to it: the planner's hash is not known here
+  }
+  for (const [ref, kind, value] of [
+    ["service:agent#config", "params", config],
+    ["service:agent#planner", "prompt", { planner: "literal", source_sha256: source }],
+  ] as const) {
+    await receipts.sealConfig(ref, kind, value, actor)
+      .then((e) => e && console.log(`  receipts  ${ref} sealed · seq ${e.seq} · ${e.entry_hash.slice(0, 12)}…`))
+      .catch((e: Error) => console.error(`  receipts  ${ref} not sealed: ${e.message}`));
+  }
+}
+
 async function main() {
   const cfg = serviceConfig();
   const reader = new Accord({ network: cfg.network, factory: cfg.factory, rpc: cfg.rpc });
-  const fixed = cfg.agent
-    ? reader.withSigner(new KeySigner(cfg.agent.agreement, cfg.agent.key, reader.chain)).agreement(cfg.agent.agreement)
-    : null;
+  const agentSigner = cfg.agent ? new KeySigner(cfg.agent.agreement, cfg.agent.key, reader.chain) : null;
+  const fixed = cfg.agent && agentSigner ? reader.withSigner(agentSigner).agreement(cfg.agent.agreement) : null;
   const local = cfg.network === "sandbox";
   const rearmOn = process.env.AGENT_REARM === "on" || (local && process.env.AGENT_REARM !== "off");
   const room = rearmOn ? new TryRoomKeeper(tryWorld(), rearmConfig(local), (s) => console.log(`  rearm     ${s}`)) : null;
@@ -73,6 +96,11 @@ async function main() {
   if (!fixed && !room && !tenders) throw new Error("set AGENT_AGREEMENT and ACCORD_AGENT_KEY, or AGENT_REARM=on with the TRY_* accounts, or TENDER_KEEPER=on");
   const preflightOn = process.env.AGENT_PREFLIGHT === "on";
   console.log(`accord agent · ${cfg.network} · planner literal · preflight ${preflightOn ? "on" : "off"}${fixed ? ` · ${fixed.id}` : ""}${room ? " · /try re-arm on" : ""}${tenders ? ` · tenders on ${tenderCfg!.board}` : ""}`);
+  await sealConfig({
+    network: cfg.network, factory: cfg.factory, planner: "literal", preflight: preflightOn,
+    agent: fixed && agentSigner ? { agreement: fixed.id, public_key: agentSigner.publicKey } : null,
+    rearm: room ? rearmConfig(local) : null, tenders: tenderCfg ? tenderCfg.board : null,
+  }, agentSigner?.publicKey);
 
   // The re-arm runs in its own loop: opening a room can take minutes (negotiation, payee proof), and the inbox of
   // the current room keeps being answered meanwhile. One step at a time; a failed step is retried on the next.
