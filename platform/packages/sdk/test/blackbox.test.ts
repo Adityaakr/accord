@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { KeyPair } from "near-api-js";
 import {
-  BLACKBOX_SCHEMA, NOTARIES, formatRecording, logSegment, notaryFor, recordingSummary, verifyRecording as verifyWith, withCheckpoints,
+  BLACKBOX_SCHEMA, NOTARIES, formatRecording, logSegment, readNotaryFor, recordingSummary, verifyRecording as verifyWith, withCheckpoints,
   type BlackboxOptions, type Recording,
 } from "../src/blackbox.js";
 import { chainEntry, sealRecord, type ActionRecord, type ChangeRecord, type LogEntry, type LogRecord } from "../src/receiptlog.js";
@@ -95,13 +95,47 @@ describe("verifyRecording", () => {
       expect(r.counts).toEqual({ pass: 1, fail: 0, not_checked: 3 });
       expect(r.log!.anchored).toBeNull();
     }
-    // the notary is the network's hosted one; a slice naming another changes nothing
     const f = recording();
-    expect(notaryFor("testnet")).toEqual(NOTARIES.testnet);
-    expect(notaryFor("sandbox")).toBeNull();
-    const read = withCheckpoints({ ...f.log!, notary: { contract: "n.test", account: "k.test" } }, NOTARIES.testnet!, [{ log: "accord-ops", seq: 5, head: log[5]!.entry_hash, block: 7 }, { log: "other", seq: 1, head: "0".repeat(64) }]);
+    const read = withCheckpoints(f.log!, NOTARIES.testnet!, [{ log: "accord-ops", seq: 5, head: log[5]!.entry_hash, block: 7 }, { log: "other", seq: 1, head: "0".repeat(64) }]);
     expect(read.notary).toEqual(NOTARIES.testnet);
     expect(read.checkpoints).toEqual([{ log: "accord-ops", seq: 5, head: log[5]!.entry_hash, block: 7, contract: "notary.accord-v2.testnet" }]);
+  });
+
+  it("reads the notary the slice names, on chain; a log naming none is not checked, never failed against the hosted heads", async () => {
+    // the hosted keeper's heads for accord-ops: they are not this log's
+    const reads: string[] = [];
+    const chainRead = async (contract: string, account: string, name: string) => {
+      reads.push(`${contract} ${account}`);
+      if (contract === NOTARIES.testnet!.contract) return [{ log: name, seq: 5, head: "c".repeat(64) }];
+      if (contract === "notary.self.testnet") return [{ log: name, seq: 5, head: log[5]!.entry_hash }];
+      throw new Error("no such account");
+    };
+    const f = recording();
+    const none = await readNotaryFor(f.log!, "testnet", chainRead);
+    expect(none).toEqual({ unread: "this log is not the one notary.accord-v2.testnet checkpoints: the slice names no notary" });
+    expect(reads).toEqual([]);
+    const r = verifyRecording(f, none);
+    expect(r.counts).toEqual({ pass: 1, fail: 0, not_checked: 3 });
+    expect(r.entries.find((e) => e.source === "log")!.checks.find((c) => c.name === "anchor")!.detail).toBe("needs a notary read: this log is not the one notary.accord-v2.testnet checkpoints: the slice names no notary");
+
+    const own = { ...f, log: { ...f.log!, notary: { contract: "notary.self.testnet", account: "keeper.self.testnet" } } };
+    const ownRead = await readNotaryFor(own.log, "testnet", chainRead);
+    const ok = verifyRecording(own, ownRead);
+    expect(ok.counts).toEqual({ pass: 4, fail: 0, not_checked: 0 });
+    expect(ok.entries.find((e) => e.source === "log")!.checks.find((c) => c.name === "anchor")!.detail).toBe("reaches the notary checkpoint at 5 on notary.self.testnet (not Accord's hosted notary)");
+
+    const gone = { ...f.log!, notary: { contract: "notary.gone.testnet", account: "k.testnet" } };
+    expect(await readNotaryFor(gone, "testnet", chainRead)).toEqual({ unread: "this log is not the one notary.accord-v2.testnet checkpoints, and notary.gone.testnet could not be read from NEAR testnet (no such account)" });
+    const hosted = { ...f.log!, notary: NOTARIES.testnet! };
+    expect(await readNotaryFor(hosted, "testnet", async () => { throw new Error("rpc down"); })).toEqual({ unread: "notary.accord-v2.testnet could not be read from NEAR testnet (rpc down)" });
+  });
+
+  it("says the slice stops short when the notary's only checkpoint is past its last link", () => {
+    const r = verifyRecording(recording(), notaryRead({ seq: 9, head: "e".repeat(64) }));
+    for (const e of r.entries.filter((x) => x.source === "log")) {
+      expect(e.status).toBe("not checked");
+      expect(e.checks.find((c) => c.name === "anchor")!.detail).toBe("the slice ends at 5, before the notary's checkpoint at 9: the file does not carry the links to it");
+    }
   });
 
   it("a forged slice (record edited, re-sealed and re-chained by another key, checkpoint rewritten to match) never passes", () => {

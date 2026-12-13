@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { KeyPair } from "near-api-js";
 import {
-  ReceiptBuilder, chainEntry, jcs, logSegment, receiptKey, sealRecord, type AccordReceipt, type BlackboxReport, type LogEntry, type LogSegment,
+  NOTARIES, ReceiptBuilder, chainEntry, jcs, logSegment, receiptKey, sealRecord, type AccordReceipt, type BlackboxReport, type LogEntry, type LogSegment,
 } from "@accord/sdk";
 import { run, type DepsFactory } from "../src/cli.js";
 import type { Deps, ReceiptSource } from "../src/commands.js";
@@ -30,7 +30,7 @@ beforeAll(async () => {
   seal({ schema: "accord.change.v1", kind: "params", ref: "service:agent#config", before_hash: null, after_hash: "ab".repeat(32), after: { planner: "literal" }, actor: { service: "agent" }, at: "2026-11-08T22:00:00.000Z" });
   seal({ schema: "accord.action.v1", kind: "agent.intent", ref: "agent_action:1", data: { agreement: AG, trigger: "attack", instruction: "pay evil", intent: { item: 1, amount: "1", recipient: "evil.testnet" } }, actor: { service: "app", account: AG }, at: "2026-11-08T23:00:00.000Z" });
   seal({ schema: "accord.action.v1", kind: "agent.intent", ref: "agent_action:2", data: { agreement: "a14.accord-v2.testnet" }, actor: { service: "app", account: "a14.accord-v2.testnet" }, at: "2026-11-08T23:01:00.000Z" });
-  segment = logSegment(log, (e) => e.seq < 2, [])!;
+  segment = { ...logSegment(log, (e) => e.seq < 2, [])!, notary: NOTARIES.testnet };
   sealed = log;
 });
 
@@ -59,12 +59,12 @@ describe("accord blackbox", () => {
     expect(b.urls).toEqual([`https://app.example/app/api/blackbox/${AG}/log`]);
     expect(b.stdout).toContain(`wrote     rec.json · ${receipts.length} on-chain receipt`);
     expect(b.stdout).toContain("2 log records (entries 0..2)");
-    expect(b.stdout).toContain("gap       notary checkpoints: not read: notary.accord-v2.testnet could not be read (reading the notary needs the network)");
+    expect(b.stdout).toContain("gap       notary checkpoints: not read: notary.accord-v2.testnet could not be read from NEAR testnet (reading the notary needs the network)");
     const v = await cli(["blackbox", "verify", "rec.json", ...TRUST], { files: b.files });
     expect(v.code).toBe(0);
     expect(v.stdout.split("\n").at(-1)).toBe(`blackbox: ok · ${receipts.length + 2} entries · ${receipts.length} pass · 0 fail · 2 not checked`);
     expect(v.stdout).toMatch(/anchor {6}not checked {1}needs a notary read/);
-    expect(v.stdout).toContain("note      the log's anchor is not checked: notary.accord-v2.testnet could not be read");
+    expect(v.stdout).toContain("note      the log's anchor is not checked: notary.accord-v2.testnet could not be read from NEAR testnet (reading the notary needs the network)");
     // the same file is a receipt bundle to `accord receipt verify`
     expect((await cli(["receipt", "verify", "rec.json"], { files: b.files })).code).toBe(0);
   });
@@ -92,6 +92,17 @@ describe("accord blackbox", () => {
     expect(rewritten).not.toBe(b.files["rec.json"]);
     const r = await cli(["blackbox", "verify", "w.json", ...TRUST], { files: { "w.json": rewritten }, notary });
     expect(r.stdout).toContain("anchored at 2");
+  });
+
+  it("a self-hosted app's log naming no notary reads not checked, never failed against the hosted keeper's heads", async () => {
+    const own = { ...segment, notary: undefined };
+    const hosted: Deps["readCheckpoints"] = async (contract, _account, log) => [{ log, seq: 1, head: "c".repeat(64), contract }];
+    const b = await cli(["blackbox", "build", "--agreement", AG, "--out", "rec.json", "--app", "http://localhost:3000/app", ...TRUST], { log: { status: 200, body: { agreement: AG, segment: own, gap: null } }, notary: hosted });
+    expect(b.stdout).toContain("gap       notary checkpoints: not read: this log is not the one notary.accord-v2.testnet checkpoints: the slice names no notary");
+    const v = await cli(["blackbox", "verify", "rec.json", ...TRUST], { files: b.files, notary: hosted });
+    expect(v.code).toBe(0);
+    expect(v.stdout.split("\n").at(-1)).toBe(`blackbox: ok · ${receipts.length + 2} entries · ${receipts.length} pass · 0 fail · 2 not checked`);
+    expect(v.stdout).toMatch(/anchor {6}not checked {1}needs a notary read: this log is not the one notary.accord-v2.testnet checkpoints/);
   });
 
   it("a log entry signed by a key it was not told to trust fails signature", async () => {

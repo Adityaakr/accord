@@ -1,6 +1,6 @@
 import {
-  BLACKBOX_SCHEMA, checkChainReceipt, checkLogSegment, isRecording, notaryFor, summarise, verifyRecording, withCheckpoints,
-  type BlackboxEntry, type BlackboxOptions, type BlackboxReport, type LogSegment, type Recording,
+  BLACKBOX_SCHEMA, checkChainReceipt, checkLogSegment, isRecording, readNotaryFor, summarise, verifyRecording, withCheckpoints,
+  type BlackboxEntry, type BlackboxReport, type LogSegment, type Recording,
 } from "@accord/sdk/blackbox"
 import { view } from "./nearVerify"
 import type { AccordReceipt } from "@accord/sdk/receipt"
@@ -30,9 +30,9 @@ export async function checkRecordingText(text: string, notary: ReadNotary = read
   if (!isRecording(parsed)) return { ok: false, error: `The file is not a Black Box recording (${BLACKBOX_SCHEMA}). A single receipt is checked on /verify.` }
   const log = (parsed as { log?: { log?: unknown } | null }).log
   if (typeof log?.log !== "string") return { ok: true, recording: parsed, report: verifyRecording(parsed) }
-  const read = await notaryRead(parsed.subject?.network, log.log, notary, signal)
-  const report = verifyRecording(parsed, "error" in read ? {} : { notary: read.notary })
-  if ("error" in read) report.unchecked.push(`the log's anchor is not checked: ${read.error}`)
+  const read = await notaryRead(parsed.subject?.network as Recording["subject"]["network"], parsed.log!, notary, signal)
+  const report = verifyRecording(parsed, read)
+  if ("unread" in read) report.unchecked.push(`the log's anchor is not checked: ${read.unread}`)
   return { ok: true, recording: parsed, report }
 }
 
@@ -108,16 +108,11 @@ export const readNotary: ReadNotary = async (contract, account, log, signal) => 
   }
 }
 
-/** The checkpoints of `log` on the network's hosted notary, read now from NEAR; the reason when they cannot be. */
-async function notaryRead(network: Recording["subject"]["network"] | undefined, log: string, read: ReadNotary, signal: AbortSignal): Promise<{ where: { contract: string; account: string }; notary: NonNullable<BlackboxOptions["notary"]> } | { error: string }> {
-  const where = network ? notaryFor(network) : null
-  if (!where) return { error: `no notary is known for ${network ?? "this network"}` }
-  try {
-    return { where, notary: { contract: where.contract, checkpoints: await read(where.contract, where.account, log, signal) } }
-  } catch (e) {
-    if (signal.aborted) throw e
-    return { error: `${where.contract} could not be read from NEAR ${network}` }
-  }
+/** The checkpoints of the slice's log on the notary it names, read now from NEAR; the reason when they cannot be. */
+async function notaryRead(network: Recording["subject"]["network"], seg: LogSegment, read: ReadNotary, signal: AbortSignal): ReturnType<typeof readNotaryFor> {
+  const r = await readNotaryFor(seg, network, (contract, account, log) => read(contract, account, log, signal))
+  signal.throwIfAborted()
+  return r
 }
 
 export async function recordLive(agreement: string, app: string, onProgress: (p: LiveProgress) => void, signal: AbortSignal, get: Get = defaultGet, now = () => new Date().toISOString(), notary: ReadNotary = readNotary): Promise<LiveProgress> {
@@ -164,11 +159,11 @@ export async function recordLive(agreement: string, app: string, onProgress: (p:
     if (b?.segment) {
       // the checkpoints are read from the notary contract on NEAR, replacing the ones in the app's answer
       let seg = b.segment
-      const read = await notaryRead(recording.subject.network, seg.log, notary, signal)
-      if ("error" in read) recording.gaps.push({ what: "notary checkpoints", reason: `not read: ${read.error}; the checkpoints in the file are the app's and no check takes them` })
-      else seg = withCheckpoints(seg, read.where, read.notary.checkpoints)
+      const read = await notaryRead(recording.subject.network, seg, notary, signal)
+      if ("notary" in read) seg = withCheckpoints(seg, read.notary, read.notary.checkpoints)
+      else recording.gaps.push({ what: "notary checkpoints", reason: `not read: ${read.unread}; the checkpoints in the file are the app's and no check takes them` })
       recording.log = seg
-      const s = checkLogSegment(seg, recording.subject, "error" in read ? {} : { notary: read.notary })
+      const s = checkLogSegment(seg, recording.subject, read)
       logEntries = s.entries
       logSummary = s.summary
       logProblems = s.problems

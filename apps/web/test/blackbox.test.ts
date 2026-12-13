@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest"
 import a153 from "../public/blackbox/a153.accord-v2.testnet.recording.json?raw"
 import a6 from "../public/receipts/a6-negotiation.receipt.json?raw"
 import { checkRecordingText, recordLive, recordingJson, type LiveProgress, type ReadNotary } from "../src/lib/blackboxCheck"
-import { logSegment } from "@accord/sdk/blackbox"
+import { NOTARIES, logSegment } from "@accord/sdk/blackbox"
 import { chainEntry, sealRecord, type LogEntry } from "../../../platform/packages/sdk/src/receiptlog"
 import { checkReceiptText } from "../src/lib/receiptCheck"
 import { badgeMarkdown, badgeSnippet, BLACKBOX_EXAMPLE, EXAMPLE_ROWS } from "../src/content/blackbox"
@@ -99,7 +99,7 @@ describe("a live recording", () => {
     const seal = (r: Parameters<typeof sealRecord>[0]) => log.push(chainEntry("accord-ops", log.at(-1) ?? null, sealRecord(r)))
     seal({ schema: "accord.change.v1", kind: "params", ref: "service:agent#config", before_hash: null, after_hash: "ab".repeat(32), after: { planner: "literal" }, actor: { service: "agent" }, at: "2026-12-13T18:50:00.000Z" })
     seal({ schema: "accord.action.v1", kind: "agent.intent", ref: "agent_action:1", data: { agreement, intent: { item: 1 } }, actor: { service: "app", account: agreement }, at: "2026-12-13T19:00:00.000Z" })
-    const forged = { ...logSegment(log, () => true, [])!, checkpoints: [{ log: "accord-ops", seq: 1, head: "f".repeat(64) }] }
+    const forged = { ...logSegment(log, () => true, [])!, checkpoints: [{ log: "accord-ops", seq: 1, head: "f".repeat(64) }], notary: NOTARIES.testnet }
     const reads: string[] = []
     const notary: ReadNotary = async (contract, account, name) => {
       reads.push(`${contract} ${account} ${name}`)
@@ -115,19 +115,25 @@ describe("a live recording", () => {
     expect(done.report.log?.anchored).toMatchObject({ seq: 1, contract: "notary.accord-v2.testnet", block: 281989478 })
     // NEAR unreachable: the app's checkpoint is not taken, the anchor reads not checked, and the recording says why
     const down = await recordLive(agreement, "/app", () => undefined, new AbortController().signal, async (url) => ({ ...(answers[url] ?? { status: 500, body: null }), retryAfter: null }), undefined, offline)
-    expect(down.recording.gaps).toContainEqual({ what: "notary checkpoints", reason: "not read: notary.accord-v2.testnet could not be read from NEAR testnet; the checkpoints in the file are the app's and no check takes them" })
+    expect(down.recording.gaps).toContainEqual({ what: "notary checkpoints", reason: "not read: notary.accord-v2.testnet could not be read from NEAR testnet (no network in tests); the checkpoints in the file are the app's and no check takes them" })
     expect(down.report.counts).toEqual({ pass: 0, fail: 0, not_checked: 2 })
 
     // a dropped file is checked against the notary read now: its own checkpoints, even rewritten to match, anchor nothing
     const text = recordingJson({ ...done.recording, log: { ...done.recording.log!, checkpoints: [{ log: "accord-ops", seq: 1, head: log[1]!.entry_hash }] } })
     const dropped = await checkRecordingText(text, offline)
     expect(dropped.ok && dropped.report.counts).toEqual({ pass: 0, fail: 0, not_checked: 2 })
-    expect(dropped.ok && dropped.report.unchecked).toContain("the log's anchor is not checked: notary.accord-v2.testnet could not be read from NEAR testnet")
+    expect(dropped.ok && dropped.report.unchecked).toContain("the log's anchor is not checked: notary.accord-v2.testnet could not be read from NEAR testnet (no network in tests)")
     const read = await checkRecordingText(text, notary)
     expect(read.ok && read.report.counts).toEqual({ pass: 2, fail: 0, not_checked: 0 })
     const elsewhere: ReadNotary = async (contract, _account, name) => [{ log: name, seq: 1, head: "e".repeat(64), contract }]
     const rewritten = await checkRecordingText(text, elsewhere)
     expect(rewritten.ok && rewritten.report.counts).toEqual({ pass: 0, fail: 2, not_checked: 0 })
+
+    // another app's log of the same name, naming no notary: the hosted notary's heads are never compared with it
+    const selfHosted = recordingJson({ ...done.recording, log: { ...done.recording.log!, notary: undefined } })
+    const other = await checkRecordingText(selfHosted, elsewhere)
+    expect(other.ok && other.report.counts).toEqual({ pass: 0, fail: 0, not_checked: 2 })
+    expect(other.ok && other.report.entries[0]!.checks.find((k) => k.name === "anchor")!.detail).toBe("needs a notary read: this log is not the one notary.accord-v2.testnet checkpoints: the slice names no notary")
   })
 
   it("says why when the app does not know the agreement", async () => {

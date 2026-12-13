@@ -3,7 +3,7 @@
 
 import { FUNDING_SOURCES, NotAnAgreementError, fundingQuotes, guardedPay, isFundingSource, type FundingQuote, type FundingSource, pluralCount, sha256Hex, type AgreementClient, type CreateArgs, type Kind, type Mandate, type Params,
   type PreflightResult, type TxResult, type VerifyReport, formatVerdict, receiptFile, receiptsIn, verifyReceipt,
-  type ReceiptBuilder, type LogCheckpoint, type LogEntry, verifyChain, BLACKBOX_SCHEMA, formatRecording, verifyRecording, notaryFor, withCheckpoints,
+  type ReceiptBuilder, type LogCheckpoint, type LogEntry, verifyChain, BLACKBOX_SCHEMA, formatRecording, verifyRecording, readNotaryFor, withCheckpoints,
   isRecording, type BlackboxOptions, type LogSegment, type Recording } from "@accord/sdk";
 import { tender } from "./tender.js";
 import { flagBool, flagInt, flagString, flagStrings, requireFlag, toInt, type ParsedArgs } from "./args.js";
@@ -647,20 +647,12 @@ const receipt: Handler = async (ctx) => {
 /** Where `blackbox build` reads an agreement's receipt-log slice when `--app` and ACCORD_APP_URL are unset. */
 export const DEFAULT_APP = "https://accordweb-production.up.railway.app/app";
 
-/**
- * Reads the checkpoints of `log` from the network's hosted notary on chain (never from a file or an app). Null, with
- * the reason, when there is no notary for the network or it could not be read: the log's anchor is then not checked.
- */
-async function notaryRead(ctx: Ctx, network: Recording["subject"]["network"], log: string): Promise<{ notary: { contract: string; account: string }; checkpoints: LogCheckpoint[] } | { error: string }> {
-  const notary = notaryFor(network);
-  if (!notary) return { error: `no notary is known for ${network}` };
-  try {
+/** The slice's notary read on chain now (never its copied checkpoints), or why its anchor cannot be checked. */
+const notaryRead = (ctx: Ctx, network: Recording["subject"]["network"], seg: LogSegment) =>
+  readNotaryFor(seg, network, async (contract, account, log) => {
     if (!ctx.deps.readCheckpoints) throw new Error("reading the notary needs the network");
-    return { notary, checkpoints: await ctx.deps.readCheckpoints(notary.contract, notary.account, log) };
-  } catch (e) {
-    return { error: `${notary.contract} could not be read (${(e as Error).message})` };
-  }
-}
+    return ctx.deps.readCheckpoints(contract, account, log);
+  });
 
 /**
  * `blackbox build`: a Black Box recording (`accord.blackbox.v1`, INTERFACES.md 16a): every on-chain event of the
@@ -686,9 +678,11 @@ const blackbox: Handler = async (ctx) => {
     let notaryNote: string | null = null;
     const rec = isRecording(parsed) ? parsed : null;
     if (rec && typeof rec.log?.log === "string" && typeof rec.subject?.network === "string") {
-      const read = await notaryRead(ctx, rec.subject.network, rec.log.log);
-      if ("error" in read) notaryNote = `the log's anchor is not checked: ${read.error}`;
-      else opts.notary = { contract: read.notary.contract, checkpoints: read.checkpoints };
+      const read = await notaryRead(ctx, rec.subject.network, rec.log!);
+      if ("unread" in read) {
+        opts.unread = read.unread;
+        notaryNote = `the log's anchor is not checked: ${read.unread}`;
+      } else opts.notary = read.notary;
     }
     const r = verifyRecording(parsed, opts);
     if (notaryNote) r.unchecked.push(notaryNote);
@@ -705,7 +699,7 @@ const blackbox: Handler = async (ctx) => {
   const receipts = await ctx.deps.receiptBuilder({ archivalRpc }).forAgreement(id, { limit: flagInt(ctx.args, "limit") });
   const gaps: Recording["gaps"] = [];
   let log: LogSegment | null = null;
-  let notary: BlackboxOptions["notary"];
+  let notaryOpts: Pick<BlackboxOptions, "notary" | "unread"> = {};
   {
     const app = (flagString(ctx.args, "app") ?? ctx.env.ACCORD_APP_URL ?? DEFAULT_APP).replace(/\/+$/, "");
     const url = `${app}/api/blackbox/${encodeURIComponent(id)}/log`;
@@ -723,11 +717,13 @@ const blackbox: Handler = async (ctx) => {
     }
     // the checkpoints come from the notary on chain, never from the app's answer
     if (log) {
-      const read = await notaryRead(ctx, network, log.log);
-      if ("error" in read) gaps.push({ what: "notary checkpoints", reason: `not read: ${read.error}; the checkpoints in the file are the app's and no check takes them` });
-      else {
-        log = withCheckpoints(log, read.notary, read.checkpoints);
-        notary = { contract: read.notary.contract, checkpoints: read.checkpoints };
+      const read = await notaryRead(ctx, network, log);
+      if ("unread" in read) {
+        gaps.push({ what: "notary checkpoints", reason: `not read: ${read.unread}; the checkpoints in the file are the app's and no check takes them` });
+        notaryOpts = { unread: read.unread };
+      } else {
+        log = withCheckpoints(log, read.notary, read.notary.checkpoints);
+        notaryOpts = { notary: read.notary };
       }
     }
   }
@@ -735,7 +731,7 @@ const blackbox: Handler = async (ctx) => {
     schema: BLACKBOX_SCHEMA, subject: { agreement: id, network }, recorded_at: ctx.deps.now?.() ?? new Date().toISOString(),
     receipts, log, gaps,
   };
-  const r = verifyRecording(recording, { notary, trustedKeys });
+  const r = verifyRecording(recording, { ...notaryOpts, trustedKeys });
   if (!receipts.length && !log) {
     ctx.out.fail(`blackbox build: nothing recorded for ${id}: no Accord event and no log record`, { agreement: id, error: "nothing recorded", gaps });
     return 1;
