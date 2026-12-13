@@ -111,7 +111,13 @@ export function releaseProof(d: ReleaseProofDeps): ReleaseProof {
       || ((json ? "" : r.stdout.trim()) || r.stderr.trim()).split("\n").filter(Boolean).pop() || "";
     if (r.missing) return { status: "not_checked", detail: recordOnlyDetail(rec, j) };
     if (r.timedOut) return { status: "not_checked", detail: `= task ${rec.task_id} · wasm ${j.wasmHash.slice(0, 8)}… and caller match · outlayer-verify timed out` };
-    if (r.code === 0) return { status: "ok", detail: `= task ${rec.task_id} · wasm ${j.wasmHash.slice(0, 8)}… · outlayer-verify proven` };
+    if (r.code === 0) {
+      const missing = json ? missingLayers(json) : PAYLOAD_LAYERS;
+      if (missing.length) {
+        return { status: "not_checked", detail: `= task ${rec.task_id} · wasm ${j.wasmHash.slice(0, 8)}… · outlayer-verify exit 0, but ${json ? `${missing.join(" and ")} not returned by OutLayer for this run, so not checked` : "its JSON did not parse, so no layer was read"}` };
+      }
+      return { status: "ok", detail: `= task ${rec.task_id} · wasm ${j.wasmHash.slice(0, 8)}… · outlayer-verify proven` };
+    }
     if (r.code === 1 && json && delistedOnly(json)) {
       return {
         status: "not_checked",

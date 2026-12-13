@@ -36,21 +36,27 @@ const sha256Hex = (b: Uint8Array | string) => createHash("sha256").update(b).dig
 const short = (s: string, n = 8) => `${s.slice(0, n)}…`;
 
 export interface EvidenceResult {
-  /** ok: every check passed; fail: one failed; not_checked: no file to check (not stored, or the store unreachable). */
+  /** ok: every check passed; fail: one failed; not_checked: no file to check (not stored, the store unreachable, or it served other bytes). */
   status: "ok" | "fail" | "not_checked";
   detail: string;
   /** The model signing keys whose instances verified here (lowercase). */
   signers: string[];
 }
 
-/** The file's bytes from a store, or why there are none. The bytes are checked by hash in `checkEvidence`. */
+/**
+ * The file's bytes from a store, or why there are none. The store is untrusted: bytes that do not hash to `sha256` are
+ * not that run's evidence, so they are `missing` (the check falls back), never a failed check.
+ */
 export async function fetchEvidence(sha256: string, o: { store?: string; fetch?: typeof fetch; timeoutMs?: number } = {}): Promise<{ bytes: Uint8Array } | { missing: string }> {
   const url = `${o.store ?? EVIDENCE_STORE}/${sha256}`;
   try {
     const res = await (o.fetch ?? fetch)(url, { signal: AbortSignal.timeout(o.timeoutMs ?? 20_000) });
     if (res.status === 404) return { missing: `the evidence store has no file ${short(sha256, 12)}` };
     if (!res.ok) return { missing: `the evidence store answered HTTP ${res.status}` };
-    return { bytes: new Uint8Array(await res.arrayBuffer()) };
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const got = sha256Hex(bytes);
+    if (got !== sha256) return { missing: `the evidence store served bytes that are not this run's evidence (sha256 ${short(got)}, not ${short(sha256)})` };
+    return { bytes };
   } catch (e) {
     return { missing: `the evidence store is unreachable: ${(e as Error).message}` };
   }

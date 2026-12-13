@@ -9,7 +9,24 @@ const record = {
   executed_wasm_sha256: WASM, caller_account_id: "accord-v2.testnet",
 };
 
+const proven: VerifyJson = {
+  authenticity: { verdict: "pass" }, identity: { verdict: "pass" }, binding: { verdict: "pass" }, input: { verdict: "pass" }, output: { verdict: "pass" },
+  measurements: { mrtd: "7fe6" },
+};
+const exit0 = (stdout: string) => async () => ({ code: 0, stdout, stderr: "", missing: false });
+
 describe("release proof with outlayer-verify", () => {
+  it("is proven on exit 0 only when every layer, input and output included, was returned", async () => {
+    const run = (stdout: string) => releaseProof({ bin: "x", fetchRecord: async () => record, run: exit0(stdout) })(job);
+    expect(await run(JSON.stringify(proven))).toMatchObject({ status: "ok", detail: expect.stringContaining("outlayer-verify proven") });
+    const none = await run(JSON.stringify({ ...proven, input: undefined, output: undefined }));
+    expect(none.status).toBe("not_checked");
+    expect(none.detail).toContain("input and output not returned by OutLayer for this run, so not checked");
+    const noOutput = await run(JSON.stringify({ ...proven, output: null }));
+    expect(noOutput.status).toBe("not_checked");
+    expect(noOutput.detail).toContain("output not returned");
+    expect((await run("PROVEN task 28880")).status).toBe("not_checked");
+  });
   it("is not checked when the tool runs past its timeout", async () => {
     const p = releaseProof({ bin: "x", fetchRecord: async () => record, run: async () => ({ code: null, stdout: "", stderr: "", missing: false, timedOut: true }) });
     expect(await p(job)).toMatchObject({ status: "not_checked", detail: expect.stringContaining("timed out") });
@@ -17,7 +34,7 @@ describe("release proof with outlayer-verify", () => {
   it("asks once more when the first run is unproven (exit 2), and stays not checked if it still is", async () => {
     const codes = [2, 0];
     let calls = 0;
-    const p = releaseProof({ bin: "x", fetchRecord: async () => record, run: async () => ({ code: codes[calls++] ?? 2, stdout: "INCOMPLETE task 28880", stderr: "", missing: false }) });
+    const p = releaseProof({ bin: "x", fetchRecord: async () => record, run: async () => { const code = codes[calls++] ?? 2; return { code, stdout: code === 0 ? JSON.stringify(proven) : "INCOMPLETE task 28880", stderr: "", missing: false }; } });
     expect(await p(job)).toMatchObject({ status: "ok", detail: expect.stringContaining("outlayer-verify proven") });
     expect(calls).toBe(2);
     let again = 0;
@@ -78,6 +95,7 @@ describe("a worker build de-listed after the run", () => {
     expect(r.detail).not.toContain("input and output pass");
     const onlyOutput = { ...noPayloads, input: { verdict: "pass" } };
     expect((await releaseProof({ bin: "x", fetchRecord: async () => record, run: exit1(onlyOutput) })(job)).detail).toContain("quote, binding and input pass; output not returned");
+    expect((await releaseProof({ bin: "x", fetchRecord: async () => record, run: exit1(onlyOutput) })(job)).status).toBe("not_checked");
   });
   it("still fails when a returned payload layer failed or was unproven", async () => {
     expect(delistedOnly({ ...noPayloads, input: { verdict: "fail", reason: "hash differs" } })).toBe(false);

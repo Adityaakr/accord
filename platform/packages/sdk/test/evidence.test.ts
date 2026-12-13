@@ -84,6 +84,10 @@ describe("the evidence file, checked offline", () => {
     const r = await evidenceProof({ store: "https://store.example", fetch: missing })(run.output, 8);
     expect(r.status).toBe("not_checked");
     expect(r.detail).toMatch(/has no file/);
+    const html = (async () => new Response("<!doctype html><title>Accord</title>", { status: 200 })) as typeof fetch;
+    const other = await evidenceProof({ store: "https://store.example", fetch: html })(run.output, 8);
+    expect(other.status).toBe("not_checked");
+    expect(other.detail).toMatch(/not this run's evidence/);
     const down = (async () => { throw new Error("ECONNREFUSED"); }) as typeof fetch;
     expect((await evidenceProof({ store: "https://store.example", fetch: down })(run.output, 8)).detail).toMatch(/unreachable/);
   }, 60_000);
