@@ -108,14 +108,15 @@ impl Agreement {
             !ciphertext.0.is_empty() && ciphertext.0.len() <= MAX_CIPHERTEXT,
             "ERR_TOO_LARGE",
         );
-        self.commitments.insert(
+        let at = now();
+        let replaced = self.commitments.insert(
             role,
             Commitment {
                 commitment: commitment.clone(),
                 ciphertext,
                 doc_pubkey,
                 doc_key_signer,
-                at: now(),
+                at,
             },
         );
         if self.commitments.contains_key(&Role::Buyer)
@@ -128,9 +129,11 @@ impl Agreement {
             self.negotiation = Negotiation::Ready { attempts };
         }
         self.require_storage_covered();
+        // release 8: `replaces` names the commitment this one replaced (null for the first), so a changed mandate
+        // reads as before and after from the events alone; the commitments are salted, the mandates stay private
         emit(
             "mandate_committed",
-            json!({"role": role, "commitment": commitment}),
+            json!({"role": role, "commitment": commitment, "replaces": replaced.map(|c| c.commitment), "at": at}),
         );
     }
 
@@ -355,6 +358,14 @@ impl Agreement {
         }
         if o.get("release").and_then(Value::as_u64) != Some(u64::from(self.release)) {
             return Err("wrong release");
+        }
+        // release 8: the run used the model this agreement was created with. The job reads it from this
+        // agreement's state; checking it here as well means a build that ignored it could not pass. An outcome
+        // reached before any model call (`BAD_INPUT`) names no model.
+        let model = o.pointer("/model/id").and_then(Value::as_str);
+        let reached_model = !matches!(str_field(o, "no_deal_reason"), Some("BAD_INPUT"));
+        if (reached_model || model.is_some()) && model != Some(cfg.model.as_str()) {
+            return Err("model differs");
         }
         let commitment = |r| self.commitments.get(&r).map(|c| c.commitment.as_str());
         if str_field(o, "buyer_commitment") != commitment(Role::Buyer)

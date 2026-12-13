@@ -36,15 +36,150 @@ fn the_recorded_report_verifies_offline() {
     let a = replay_with(|_| {});
     assert!(a.gateway.tdx_ok, "{:?}", a.gateway.failures);
     assert_eq!(a.gateway.compose_hash.len(), 64);
-    assert_eq!(a.candidates.len(), 1);
+    // recorded 13 Dec 2026: NEAR AI served the model from two instances sharing one signing key
+    assert_eq!(a.candidates.len(), 2);
+    for c in &a.candidates {
+        assert!(c.verified_model(), "{:?}", c.failures);
+        assert_eq!(c.gpu_ok, Some(true));
+        assert!(
+            c.signing_public_key.is_some(),
+            "the E2EE key hashes to the attested address"
+        );
+    }
     let c = &a.candidates[0];
-    assert!(c.verified_model(), "{:?}", c.failures);
-    assert_eq!(c.gpu_ok, Some(true));
-    assert!(
-        c.signing_public_key.is_some(),
-        "the E2EE key hashes to the attested address"
-    );
     assert_eq!(a.verified_signers(), vec![c.signing_address.clone()]);
+}
+
+#[test]
+fn the_run_keeps_what_it_checked() {
+    let a = replay_with(|_| {});
+    let ev = a
+        .evidence
+        .as_ref()
+        .expect("a fetched report keeps its evidence");
+    assert_eq!(
+        hex::encode(accord_core::hash::sha256(&ev.report)),
+        a.report_sha256,
+        "the kept bytes are the bytes the hash names"
+    );
+    assert_eq!(ev.nras.len(), 2, "one NVIDIA answer per model instance");
+    for n in &ev.nras {
+        assert_eq!(n.jwk["crv"], "P-384");
+        let jwt = n.answer[0][1].as_str().unwrap();
+        let claims =
+            attest::verify_es384(jwt, &n.jwk).expect("the kept key verifies the kept token");
+        assert_eq!(claims["x-nvidia-overall-att-result"], true);
+        assert_eq!(claims["eat_nonce"].as_str().unwrap(), a.nonce);
+    }
+    assert!(!ev.collateral.is_empty());
+    for c in ev.collateral.values() {
+        assert!(
+            c.pck_certificate_chain.is_none(),
+            "the PCK chain travels in each quote"
+        );
+        assert!(!c.tcb_info.is_empty());
+    }
+}
+
+/// The recording with NRAS's answer for the first model instance edited.
+fn replay_nras(edit: impl Fn(&mut Value) + 'static) -> attest::Attestation {
+    let rec = recording();
+    let mut host = Replay::new(&rec);
+    let seen = std::cell::Cell::new(false);
+    host.edit = Box::new(move |url, body| {
+        if !url.contains("nras.attestation.nvidia.com/v3/attest") || seen.replace(true) {
+            return body;
+        }
+        let mut v: Value = serde_json::from_slice(&body).unwrap();
+        edit(&mut v);
+        serde_json::to_vec(&v).unwrap()
+    });
+    attest::attest(&host, "unused", rec["model"].as_str().unwrap()).unwrap()
+}
+
+fn jwt_parts(v: &Value) -> Vec<String> {
+    v[0][1]
+        .as_str()
+        .unwrap()
+        .split('.')
+        .map(String::from)
+        .collect()
+}
+
+fn b64(v: &Value) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(v).unwrap())
+}
+
+fn claims_of(p: &str) -> Value {
+    use base64::Engine;
+    serde_json::from_slice(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(p)
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_token_nvidia_did_not_sign_is_refused() {
+    // the payload rewritten (overall result false to true would need it; here the nonce), signature kept
+    let a = replay_nras(|v| {
+        let p = jwt_parts(v);
+        let mut claims = claims_of(&p[1]);
+        claims["jti"] = json!("edited");
+        v[0][1] = json!(format!("{}.{}.{}", p[0], b64(&claims), p[2]));
+    });
+    let c = &a.candidates[0];
+    assert_eq!(c.gpu_ok, Some(false));
+    assert!(
+        c.failures.iter().any(|f| f.contains("does not verify")),
+        "{:?}",
+        c.failures
+    );
+    assert!(a.candidates[1].verified_model());
+}
+
+#[test]
+fn a_token_naming_an_unpublished_key_is_refused() {
+    let a = replay_nras(|v| {
+        let p = jwt_parts(v);
+        let header = json!({"kid": "nv-eat-kid-made-up", "alg": "ES384"});
+        v[0][1] = json!(format!("{}.{}.{}", b64(&header), p[1], p[2]));
+    });
+    let c = &a.candidates[0];
+    assert!(!c.verified_model());
+    assert!(
+        c.failures
+            .iter()
+            .any(|f| f.contains("is not one NVIDIA publishes")),
+        "{:?}",
+        c.failures
+    );
+}
+
+#[test]
+fn a_token_for_another_nonce_or_outside_its_window_is_refused() {
+    let claims =
+        json!({"iss": attest::NRAS_ISSUER, "eat_nonce": "ab".repeat(32), "nbf": 1000, "exp": 5000});
+    assert!(attest::nras_claims_ok(&claims, &"ab".repeat(32), 2000).is_ok());
+    assert!(attest::nras_claims_ok(&claims, &"cd".repeat(32), 2000)
+        .unwrap_err()
+        .contains("nonce"));
+    assert!(attest::nras_claims_ok(&claims, &"ab".repeat(32), 9000)
+        .unwrap_err()
+        .contains("window"));
+    assert!(attest::nras_claims_ok(&claims, &"ab".repeat(32), 100)
+        .unwrap_err()
+        .contains("window"));
+    let mut other = claims.clone();
+    other["iss"] = json!("https://example.com");
+    assert!(attest::nras_claims_ok(&other, &"ab".repeat(32), 2000)
+        .unwrap_err()
+        .contains("issuer"));
+    let mut no_exp = claims.clone();
+    no_exp.as_object_mut().unwrap().remove("exp");
+    assert!(attest::nras_claims_ok(&no_exp, &"ab".repeat(32), 2000).is_err());
 }
 
 fn first_candidate(v: &mut Value) -> &mut Value {
@@ -100,7 +235,9 @@ fn a_changed_event_fails_the_rtmr3_replay() {
 #[test]
 fn another_signer_is_not_bound_by_the_quote() {
     let a = replay_with(|v| {
-        first_candidate(v)["signing_address"] = json!("0x00000000000000000000000000000000000000bb");
+        for c in v["model_attestations"].as_array_mut().unwrap() {
+            c["signing_address"] = json!("0x00000000000000000000000000000000000000bb");
+        }
         v["gateway_attestation"]["signing_address"] =
             json!("0x00000000000000000000000000000000000000aa");
     });
@@ -263,6 +400,7 @@ fn a_signing_key_shared_by_instances_counts_only_when_all_of_them_verified() {
         gateway: part("0xgateway", true),
         candidates,
         local: false,
+        evidence: None,
     };
     let all = report(vec![
         part("0xAA", true),

@@ -343,6 +343,7 @@ impl Ai for LocalNegotiator {
             gateway: part(false),
             candidates: vec![part(true)],
             local: true,
+            evidence: None,
         })
     }
 

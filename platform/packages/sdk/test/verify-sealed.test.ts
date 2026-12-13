@@ -41,3 +41,16 @@ describe("sealed check on a6's signed outcome", () => {
     expect(runSigners(JSON.stringify(out)).all).toBe(false);
   });
 });
+
+describe("release 8 lines of the sealed check", () => {
+  it("requires the agreement's model once the output names its protocol, and only then", async () => {
+    const { sealedModel } = await import("../src/verify.js");
+    const out = await a6Outcome();
+    expect(sealedModel(out, "z-ai/glm-5.3-flash")).toEqual({ ok: true, detail: "" });
+    const r8 = { ...out, protocol_sha256: "ab".repeat(32), model: { id: "z-ai/glm-5.3-flash" } };
+    expect(sealedModel(r8, "z-ai/glm-5.3-flash")).toEqual({ ok: true, detail: "model z-ai/glm-5.3-flash as agreed" });
+    expect(sealedModel({ ...r8, model: { id: "other/model" } }, "z-ai/glm-5.3-flash").ok).toBe(false);
+    expect(sealedModel({ ...r8, model: null }, "z-ai/glm-5.3-flash").ok).toBe(false);
+    expect(sealedModel({ ...r8, model: null, no_deal_reason: "BAD_INPUT" }, "z-ai/glm-5.3-flash").ok).toBe(true);
+  });
+});

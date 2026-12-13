@@ -222,8 +222,21 @@ fn a_clean_simple_file_proves_and_allows() {
     assert_eq!(contract_accepts(&out), Ok((Rating::Allow, vec![])));
     let expected_sha =
         accord_core::hash::to_hex(&accord_core::hash::sha256(&fixture("accord.simple.json")));
+    // release 8: the ML-DSA-65 signature verifies under the key the proof names, and covers everything but the
+    // two signatures
+    let pq = accord_jobkit::pq::pq_signing_key(&SEED, accord_jobkit::pq::PAYEE_PQ_INFO);
+    assert!(accord_jobkit::pq::verify_pq(
+        &out,
+        &accord_jobkit::pq::pq_pubkey_bytes(&pq)
+    ));
+    assert_eq!(
+        out["pq_pubkey_sha256"],
+        json!(accord_jobkit::pq::pq_pubkey_sha256(&pq))
+    );
     let mut unsigned = out.clone();
-    unsigned.as_object_mut().unwrap().remove("sig");
+    for k in ["sig", "sig_pq", "pq_pubkey_sha256"] {
+        unsigned.as_object_mut().unwrap().remove(k);
+    }
     assert_eq!(
         unsigned,
         json!({"mode": "prove", "agreement": AGREEMENT, "version": 1, "domain": DOMAIN,
@@ -581,6 +594,10 @@ fn reads_it_cannot_complete_are_unsigned_errors() {
 #[test]
 fn pubkey_mode_is_deterministic_and_differs_from_the_observer_key() {
     let a = run(&json!({"mode": "pubkey"}), &deps(&FixtureHttp::new()));
+    assert_pq_key_matches(
+        &a,
+        &run(&json!({"mode": "pq_pubkey"}), &deps(&FixtureHttp::new())),
+    );
     assert_eq!(
         a,
         run(&json!({"mode": "pubkey"}), &deps(&FixtureHttp::new()))
@@ -617,4 +634,27 @@ fn an_account_outside_the_factory_is_refused_before_any_fetch() {
     );
     assert_eq!(out["status"], "error", "{out}");
     assert!(out.get("sig").is_none());
+}
+
+/// Release 8: the `pq_pubkey` mode publishes the whole ML-DSA-65 key the `pubkey` output names by hash, under the
+/// same ed25519 key.
+fn assert_pq_key_matches(pubkey: &serde_json::Value, pq: &serde_json::Value) {
+    assert_eq!(pq["mode"], "pq_pubkey");
+    assert_eq!(pq["job"], pubkey["job"]);
+    assert_eq!(pq["signing_pubkey"], pubkey["signing_pubkey"]);
+    let key = keys::parse_pubkey(pq["signing_pubkey"].as_str().unwrap()).unwrap();
+    assert!(keys::verify(pq, &key));
+    assert!(
+        accord_jobkit::pq::pq_key_from_output(pq).is_some(),
+        "a whole key that hashes to its name"
+    );
+    assert_eq!(pubkey["pq_pubkey_sha256"], pq["pq_pubkey_sha256"]);
+    let mut other = pq.clone();
+    other["pq_pubkey_sha256"] = serde_json::json!("00".repeat(32));
+    assert!(accord_jobkit::pq::pq_key_from_output(&other).is_none());
+    let short = accord_core::hash::jcs(pubkey).len();
+    assert!(
+        short < 1024,
+        "the pubkey output stays under OutLayer's 1 KB storage threshold: {short} bytes"
+    );
 }

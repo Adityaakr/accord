@@ -6,8 +6,15 @@
 //!   trusted; TCB status `UpToDate` or `SWHardeningNeeded`; the debug bit off;
 //! - `report_data` read from the verified quote: the signing address zero-padded to 32 bytes, then the nonce;
 //! - the echoed nonce; `MRCONFIGID = 01 || sha256(app_compose) || 15 zero bytes`; the RTMR3 replay;
-//! - for model candidates, the GPU evidence through NVIDIA NRAS (`x-nvidia-overall-att-result: true`), and the
-//!   ECDSA public key (for end-to-end encryption) hashing to the attested address.
+//! - for model candidates, the GPU evidence through NVIDIA NRAS: its answer is a JWT whose ES384 signature must
+//!   verify with the key its `kid` names in NVIDIA's published set (`NRAS_JWKS`), whose `eat_nonce` must be this
+//!   run's nonce, whose validity window must hold now, and whose `x-nvidia-overall-att-result` must be `true`
+//!   (release 8; before it the claim was read without checking the signature); and the ECDSA public key (for
+//!   end-to-end encryption) hashing to the attested address.
+//!
+//! Since release 8 the run keeps what it checked ([`Evidence`]): the report's exact bytes, the Intel collateral
+//! each quote was verified with, and NRAS's answers with the published key that signed each. The Sealed Table puts
+//! them in the run's evidence file (`evidence.rs`), so the same checks can be run again later, offline.
 //!
 //! The gateway part must verify; every model candidate that verifies is kept, and a response is accepted only if
 //! its signer is one of their signing keys (several instances may share one key; a key that an unverified candidate
@@ -18,6 +25,7 @@ use accord_core::hash::sha256;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use dcap_qvl::quote::{Quote, Report};
 use dcap_qvl::QuoteCollateralV3;
+use p384::ecdsa::signature::Verifier;
 use serde_json::Value;
 use sha2::{Digest, Sha384};
 use sha3::Keccak256;
@@ -27,6 +35,11 @@ use std::collections::BTreeMap;
 pub const NEARAI: &str = "https://cloud-api.near.ai/v1";
 pub const PCCS: &str = "https://pccs.phala.network";
 pub const NRAS: &str = "https://nras.attestation.nvidia.com/v3/attest/gpu";
+/// The keys NRAS signs its tokens with (ES384, rotated about twice a day: looked up by the token's `kid`).
+pub const NRAS_JWKS: &str = "https://nras.attestation.nvidia.com/.well-known/jwks.json";
+pub const NRAS_ISSUER: &str = "https://nras.attestation.nvidia.com";
+/// Clock skew allowed on the token's validity window.
+const NRAS_SKEW_SECS: u64 = 300;
 pub const ACCEPTED_TCB: &[&str] = &["UpToDate", "SWHardeningNeeded"];
 const MAX_REPORT: usize = 4 << 20;
 
@@ -57,6 +70,31 @@ pub struct Attestation {
     pub candidates: Vec<PartResult>,
     /// True only for the local runner's stand-in (`local.rs`): no report was fetched and nothing was verified.
     pub local: bool,
+    /// What the checks read, kept for the run's evidence file; `None` for the stand-ins.
+    pub evidence: Option<Evidence>,
+}
+
+/// The raw material of one attestation, as the job checked it.
+#[derive(Clone, Debug, Default)]
+pub struct Evidence {
+    /// The report's bytes exactly as NEAR AI sent them: `sha256(report) == report_sha256`.
+    pub report: Vec<u8>,
+    /// The Intel collateral each quote was verified with, keyed `<fmspc>:<ca>`. Intel signs every part of it, and
+    /// `dcap-qvl` checks those signatures against Intel's root CA, so a reader needs no trust in where it came from.
+    pub collateral: BTreeMap<String, QuoteCollateralV3>,
+    /// NRAS's answer for each model candidate, with the published key that verified its token.
+    pub nras: Vec<NrasEvidence>,
+}
+
+#[derive(Clone, Debug)]
+pub struct NrasEvidence {
+    /// The model instance this answer is for: its index in the report's `model_attestations`.
+    pub instance: usize,
+    pub signing_address: String,
+    /// NRAS's JSON answer as received (`[["JWT", <overall token>], {<per GPU tokens>}]`).
+    pub answer: Value,
+    /// The JWK from `NRAS_JWKS` whose key verified the overall token (with its `x5c` chain as published).
+    pub jwk: Value,
 }
 
 impl Attestation {
@@ -139,6 +177,8 @@ pub struct Collateral<'a> {
     host: &'a dyn Host,
     /// Responses by URL: the CRLs and the QE identity are shared by every FMSPC.
     cache: RefCell<BTreeMap<String, HttpResponse>>,
+    /// Every collateral built, keyed `<fmspc>:<ca>`, for the evidence file.
+    pub used: RefCell<BTreeMap<String, QuoteCollateralV3>>,
 }
 
 impl<'a> Collateral<'a> {
@@ -146,6 +186,7 @@ impl<'a> Collateral<'a> {
         Self {
             host,
             cache: RefCell::new(BTreeMap::new()),
+            used: RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -220,6 +261,10 @@ impl<'a> Collateral<'a> {
                 .trim_end_matches('\0')
                 .to_string(),
         );
+        // The PCK chain differs per machine; the rest is shared by every quote of one FMSPC and CA.
+        let mut kept = c.clone();
+        kept.pck_certificate_chain = None;
+        self.used.borrow_mut().insert(format!("{fmspc}:{ca}"), kept);
         Ok(c)
     }
 }
@@ -306,8 +351,104 @@ fn verify_quote(
     })
 }
 
-/// NRAS's verdict on one candidate's GPU evidence: the payload goes unchanged, after its nonce is checked.
-fn nras(host: &dyn Host, payload: &Value, nonce: &str) -> Result<bool, String> {
+/// NVIDIA's published token keys, fetched once per run (again once if a token names a key not in the set).
+pub struct NrasKeys<'a> {
+    host: &'a dyn Host,
+    keys: RefCell<Option<Vec<Value>>>,
+}
+
+impl<'a> NrasKeys<'a> {
+    pub fn new(host: &'a dyn Host) -> Self {
+        Self {
+            host,
+            keys: RefCell::new(None),
+        }
+    }
+
+    fn fetch(&self) -> Result<Vec<Value>, String> {
+        let r = self
+            .host
+            .send(&get(NRAS_JWKS, &[("Accept", "application/json")], 1 << 20))?;
+        if r.status != 200 {
+            return Err(format!("NRAS keys HTTP {}", r.status));
+        }
+        let v: Value = serde_json::from_slice(&r.body).map_err(|_| "NRAS keys are not JSON")?;
+        let keys = v
+            .get("keys")
+            .and_then(Value::as_array)
+            .cloned()
+            .ok_or("NRAS keys have no `keys`")?;
+        *self.keys.borrow_mut() = Some(keys.clone());
+        Ok(keys)
+    }
+
+    /// The published key with this `kid`.
+    pub fn find(&self, kid: &str) -> Result<Value, String> {
+        let has = |ks: &[Value]| {
+            ks.iter()
+                .find(|k| k.get("kid").and_then(Value::as_str) == Some(kid))
+                .cloned()
+        };
+        let cached = self.keys.borrow().clone();
+        if let Some(k) = cached.as_deref().and_then(has) {
+            return Ok(k);
+        }
+        has(&self.fetch()?).ok_or(format!("NRAS token key {kid} is not one NVIDIA publishes"))
+    }
+}
+
+fn b64url(s: &str) -> Result<Vec<u8>, String> {
+    URL_SAFE_NO_PAD
+        .decode(s.trim_end_matches('='))
+        .map_err(|_| "not base64url".to_string())
+}
+
+/// An ES384 JWT's claims, when its signature verifies with `jwk` (a P-384 public key in JWK form).
+pub fn verify_es384(jwt: &str, jwk: &Value) -> Result<Value, String> {
+    let mut parts = jwt.split('.');
+    let (Some(h), Some(p), Some(sig), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err("NRAS token is not a JWT".into());
+    };
+    let header: Value =
+        serde_json::from_slice(&b64url(h)?).map_err(|_| "NRAS token header is not JSON")?;
+    if header.get("alg").and_then(Value::as_str) != Some("ES384") {
+        return Err("NRAS token is not ES384".into());
+    }
+    if jwk.get("kty").and_then(Value::as_str) != Some("EC")
+        || jwk.get("crv").and_then(Value::as_str) != Some("P-384")
+    {
+        return Err("NRAS key is not P-384".into());
+    }
+    let coord = |name: &str| -> Result<Vec<u8>, String> {
+        let b = b64url(jwk.get(name).and_then(Value::as_str).unwrap_or(""))?;
+        (b.len() == 48)
+            .then_some(b)
+            .ok_or(format!("NRAS key {name} is not 48 bytes"))
+    };
+    let mut sec1 = vec![4u8];
+    sec1.extend(coord("x")?);
+    sec1.extend(coord("y")?);
+    let key = p384::ecdsa::VerifyingKey::from_sec1_bytes(&sec1)
+        .map_err(|_| "NRAS key is not a P-384 point")?;
+    let sig = p384::ecdsa::Signature::from_slice(&b64url(sig)?)
+        .map_err(|_| "NRAS token signature is not 96 bytes")?;
+    key.verify(format!("{h}.{p}").as_bytes(), &sig)
+        .map_err(|_| "NRAS token signature does not verify with NVIDIA's published key")?;
+    serde_json::from_slice(&b64url(p)?).map_err(|_| "NRAS token payload is not JSON".into())
+}
+
+/// NRAS's verdict on one candidate's GPU evidence: the payload goes unchanged, after its nonce is checked. The
+/// answer counts only as a token NVIDIA signed for this nonce, inside its validity window, with an overall result
+/// of `true`. Returns the verdict and what the evidence file keeps.
+fn nras(
+    host: &dyn Host,
+    keys: &NrasKeys,
+    payload: &Value,
+    nonce: &str,
+    now: u64,
+) -> Result<(bool, Value, Value), String> {
     if payload
         .get("nonce")
         .and_then(Value::as_str)
@@ -336,25 +477,62 @@ fn nras(host: &dyn Host, payload: &Value, nonce: &str) -> Result<bool, String> {
         .and_then(|e| e.get(1))
         .and_then(Value::as_str)
         .ok_or("NRAS answer has no JWT")?;
-    let claims = jwt.split('.').nth(1).ok_or("malformed JWT")?;
-    let claims: Value = serde_json::from_slice(
-        &URL_SAFE_NO_PAD
-            .decode(claims.trim_end_matches('='))
-            .map_err(|_| "JWT payload")?,
-    )
-    .map_err(|_| "JWT payload is not JSON")?;
-    Ok(claims.get("x-nvidia-overall-att-result") == Some(&Value::Bool(true)))
+    let header: Value = jwt
+        .split('.')
+        .next()
+        .and_then(|h| b64url(h).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .ok_or("malformed JWT")?;
+    let kid = header
+        .get("kid")
+        .and_then(Value::as_str)
+        .ok_or("NRAS token names no key")?;
+    let jwk = keys.find(kid)?;
+    let claims = verify_es384(jwt, &jwk)?;
+    nras_claims_ok(&claims, nonce, now)?;
+    Ok((
+        claims.get("x-nvidia-overall-att-result") == Some(&Value::Bool(true)),
+        v,
+        jwk,
+    ))
+}
+
+/// The token is NRAS's, for this nonce, and valid now.
+pub fn nras_claims_ok(claims: &Value, nonce: &str, now: u64) -> Result<(), String> {
+    if claims.get("iss").and_then(Value::as_str) != Some(NRAS_ISSUER) {
+        return Err("NRAS token issuer differs".into());
+    }
+    if claims
+        .get("eat_nonce")
+        .and_then(Value::as_str)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+        != Some(nonce)
+    {
+        return Err("NRAS token is not for this nonce".into());
+    }
+    let at = |k: &str| claims.get(k).and_then(Value::as_u64);
+    if at("nbf")
+        .or(at("iat"))
+        .is_some_and(|t| t > now + NRAS_SKEW_SECS)
+        || at("exp").is_none_or(|t| t + NRAS_SKEW_SECS < now)
+    {
+        return Err("NRAS token is outside its validity window".into());
+    }
+    Ok(())
 }
 
 /// Verifies one part of the report (the gateway, or one model candidate).
 pub fn verify_part(
     host: &dyn Host,
     coll: &Collateral,
+    keys: &NrasKeys,
     part: &Value,
     nonce: &str,
     now: u64,
     model: bool,
-) -> PartResult {
+) -> (PartResult, Option<NrasEvidence>) {
+    let mut kept = None;
     let mut failures = Vec::new();
     let addr = part
         .get("signing_address")
@@ -455,8 +633,16 @@ pub fn verify_part(
         }
         out.gpu_ok = Some(
             match part.get("nvidia_payload").and_then(parse_maybe_string) {
-                Some(p) => match nras(host, &p, nonce) {
-                    Ok(ok) => ok,
+                Some(p) => match nras(host, keys, &p, nonce, now) {
+                    Ok((ok, answer, jwk)) => {
+                        kept = Some(NrasEvidence {
+                            instance: 0,
+                            signing_address: addr.clone(),
+                            answer,
+                            jwk,
+                        });
+                        ok
+                    }
                     Err(e) => {
                         failures.push(e);
                         false
@@ -470,7 +656,7 @@ pub fn verify_part(
         );
     }
     out.failures = failures;
-    out
+    (out, kept)
 }
 
 /// Fetches and verifies the report for `model` with a fresh nonce.
@@ -498,29 +684,43 @@ pub fn attest(host: &dyn Host, api_key: &str, model: &str) -> Result<Attestation
         serde_json::from_slice(&r.body).map_err(|_| "attestation report is not JSON")?;
     let now = host.now_secs();
     let coll = Collateral::new(host);
-    let gateway = verify_part(
+    let keys = NrasKeys::new(host);
+    let (gateway, _) = verify_part(
         host,
         &coll,
+        &keys,
         report.get("gateway_attestation").unwrap_or(&Value::Null),
         &nonce,
         now,
         false,
     );
+    let mut nras = Vec::new();
     let candidates = report
         .get("model_attestations")
         .and_then(Value::as_array)
         .map(|cs| {
             cs.iter()
-                .map(|c| verify_part(host, &coll, c, &nonce, now, true))
+                .enumerate()
+                .map(|(i, c)| {
+                    let (part, kept) = verify_part(host, &coll, &keys, c, &nonce, now, true);
+                    nras.extend(kept.map(|k| NrasEvidence { instance: i, ..k }));
+                    part
+                })
                 .collect()
         })
         .unwrap_or_default();
+    let collateral = coll.used.into_inner();
     Ok(Attestation {
         nonce,
         report_sha256: hex::encode(sha256(&r.body)),
         gateway,
         candidates,
         local: false,
+        evidence: Some(Evidence {
+            report: r.body,
+            collateral,
+            nras,
+        }),
     })
 }
 

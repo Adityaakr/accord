@@ -1261,3 +1261,62 @@ Not fixed and stated: the relayer and the agent service each keep their own nonc
   service sealed everything it did or ran the configuration it sealed; entries after the newest checkpoint can be
   rewritten by whoever runs the store (they read `pending`); the sealing key is a server key, not an enclave key; and
   NEAR AI's signature on a tender draft is kept but its signer is not yet checked against an attestation report.
+
+## 43. Release 8: the run's evidence kept, NVIDIA's token checked in the enclave, a post-quantum co-signature (13 Dec 2026)
+
+- **What.** Section 41 left three limits on the Sealed Table's attestation, which this release closes. The raw NEAR AI report was not kept, so `attestation` rested on the enclave's summary. NVIDIA's verdict was trusted over TLS inside the job. And no signature was post-quantum. The ideas come from Northwind Cipher's CooL (https://northwindcipher.com/docs: a kept attestation bundle, hybrid ML-DSA-65 and Ed25519 signatures). The code is our own, with no CooL code or SDK. The release's parts:
+  - **Evidence file.** The Sealed Table keeps what its attestation checks read in an evidence file (`accord.evidence.v1`, `INTERFACES.md` 7.1): NEAR AI's report byte for byte, the Intel collateral each TDX quote verified with, and NVIDIA's answer for each model instance with the published key that signed it. The signed output binds the file's sha256 as `model.evidence_sha256`.
+  - **NVIDIA's token.** Inside the job, NVIDIA's token is checked as a signed statement: ES384 under the key its `kid` names in NVIDIA's published set, `iss`, `eat_nonce` equal to the run's nonce, and the run's time inside its window (`p384 0.13.1`).
+  - **Protocol hash.** `protocol_sha256` names the prompts, message schema and sampling settings in every negotiation output and in the release's `pubkey` output.
+  - **Co-signature.** Each job derives an ML-DSA-65 key from its own seed (RustCrypto `ml-dsa 0.1.3`, which builds for `wasm32-wasip2`). Sealed Table and Payee outputs carry `sig_pq` under the ed25519 `sig`.
+  - **Agreement code.** The agreement refuses an outcome whose `model.id` is not the agreement's model. Its events now name what changed: `agreement_created` adds `params_hash`, `model` and `canaries`; `mandate_committed` adds `replaces` and `at`; `agent_key_revoked` adds `refusal_seq`.
+- **Decisions.**
+  1. **Where the evidence file lives.** It is too large for the output and for chain state (the report alone is about `450` KB, the file about `550` KB), so the output binds its hash and the bytes go to a content-addressed store in the app (`POST /api/evidence`, `GET /api/evidence/<sha256>`). The store needs no trust: bytes with another hash are not the run's evidence. It keeps only files signed by a release's Sealed Table key, so it holds nothing a Sealed Table build did not make.
+  2. **Storing is best effort.** A run whose upload fails still binds the hash, and its evidence then reads `not checked`, never `ok`. The job never posts after `60 s` of run time, so a slow store cannot push a negotiation past OutLayer's limit.
+  3. **Keys and pins come from the reader, never from what is being checked** (the research's verifier pitfalls). The PQ key a reader checks `sig_pq` with is pinned in `@accord/sdk` (`PQ_KEYS`, from `fixtures/releases/accord-v2.testnet/8/pq.json`). A release the SDK does not pin reads `sig_pq` as not checked. The `pubkey` output names the key only by sha256, because the keyless releases account attaches `0.03` NEAR, enough only for an answer under OutLayer's `1024`-byte storage threshold. A `pq_pubkey` mode published each whole key once, under the same ed25519 key, and each hashes to what the attested `pubkey` run named. The evidence file's NVIDIA key is the one the enclave read from NVIDIA's published set at the run's time. Its x5c chain is not walked to NVIDIA's root: the check's line says so.
+  4. **Offline evidence check.** `verify` reads the run's evidence by hash and re-runs the enclave's checks at the run's time, with nothing fetched but the file (`packages/sdk/src/evidence-node.ts`):
+     - the TDX quotes against the kept collateral, using `@phala/dcap-qvl` `verify` (Intel signs the collateral, so where it comes from does not matter);
+     - the kept NVIDIA tokens;
+     - the report hash and the file's binding to the signed output;
+     - the response signers;
+     - the ML-DSA-65 key.
+
+     The `model` check then speaks about the run itself, not the model as served today. Without the file it falls back to today's report as before, saying why. Tests replay a real report recorded on 13 Dec 2026 (`fixtures/jobs/sealed-table/attestation.recorded.json`, `evidence.recorded.json`) and refuse changed bytes, another run, collateral Intel did not sign, a token for another nonce, time or instance, and an attacker's key with NVIDIA's `kid`.
+  5. **Two ML-DSA-65 implementations.** The enclave signs with RustCrypto `ml-dsa`, and readers verify with `@noble/post-quantum 0.4.1`. A shared vector (`fixtures/jobs/pq/vector.json`) keeps the two in agreement on FIPS 204 and on the signed bytes. The agreement contract checks only the ed25519 `sig`, because a NEAR contract has no ML-DSA host function: `sig_pq` is for readers.
+  6. **Size.** A release 8 negotiation output is about `11.4` KB (`a152`: `11408` bytes), inside the contract's `16` KiB `MAX_OUTPUT`, and the release 7 deposits already cover it.
+- **Release 8 on accord-v2.testnet** (13 Dec 2026). The agreement code builds global `5mrq8QVsqMeayMBpjJMrBuNZHTi2eXMzfvMCVacvhFHg`. The factory code is unchanged (`BGtg5gn1…`).
+  - **Job builds:** Sealed Table `0a4bd4e30b5acaf6814567724df59484ce7620693035cf92aacee8e28cbb8ba5` (`1,733,405` bytes), Payee `a59d266db4017f21bcc5d582b1cb6154c59e82319486c17b0a75c88c3a09d67c`, observer `ac7a9db3f696b4b70330207cd20e395cf69aa3f1d5c4d236cfbc615c45b2ed1e`.
+  - **Upload and activation.** Each build was uploaded to FastFS. The Payee's first upload did not land and the second did; each URL answered `200` with the same sha256. Each was added with `outlayer deploy --no-activate`. Each secret row was widened with `update_access` to its old builds `or` the new one: `7axvF6xqTZq1b8wmDCZgbWzJLP6xg4Lk5qd1TJ8aqNAd`, `HdkMvSVNJkzQFUqgyUUuqRdiSBQgUBEmPTe4kQhe3LCE`, `Hxg5MinEYYVfGkcfwfTGZFvW9SaSLbb1FufkBaKFbuh7`. Then each was made active: `29d5TJw929EqVEcDW4PD359apKjytUZ9BCSNePcqKgaA`, `7edCr63ZDg1Tp2DXuCusWg7yzAD2b5XaARFvAaoUx61Z`, `2huGf1JmcMs41TRtrsxHhDYB9eQ64MQFJiqtPfEaVaR8`.
+  - **Pubkey requests:** `167867`, `167870`, `167871`, all stored on the first round. The keys equal release 7's (Sealed Table `GgC8gEhK…`, Payee `FAbZHA2M…`, observer `CXZzXC5m…`, mandate key `03b5cf04…`), so the seeds are unchanged. ML-DSA-65 keys by sha256: Sealed Table `a70b762e…`, Payee `fdc79686…`, observer `c836c44e…`.
+  - **Whole-key runs:** requests `167887` (`JDiMrKmd7n4ErcjscA4C7zKE3znQwMv7BnuZiZNG7gMN`), `167889` (`CEyxZMzmBs7TycZrvjF5sxbakw6FR2ePNrKKacA8fmVh`) and `167892` (`8DMr1sqTZWSvKd3miaG7gACvsHLtYVpVPCFEoogHBqF5`), each attaching `0.05` NEAR for the `2908`-byte answer's storage (the rest refunded). The CLI's own `outlayer run` attached `0.002` NEAR and was refused `output_storage_unpaid` (`4GDLcMP9…`).
+  - **Global contract:** `Bf9YSV3D1UA5cPHn8jwKZPNJUaKzAFggVSaK9k94o1kH`. Publish: `E6mPcxkH2vTirer2fLPTQ9ngGYwT45kYampgZef1Jejm`. Current: `FsddDcxnTAddyK3f71Zk3uo3LtXiZx9mVZ8gHydv4Cb6`.
+  - **Check.** `make check-deploy`: `release 8 · wasm 5mrq8QVs… · jobs match · deposits cover OutLayer (sealed table 0.2186 ≥ 0.1749 NEAR, payee 0.2136 ≥ 0.1709 NEAR) · no mock or F1 symbols · 151 agreements match`.
+- **Funding.** Six testnet faucet-service accounts (`accord-r8-fund1` to `6`, `10` NEAR each) were deleted into the accounts that needed it:
+  - five into `accord-v2.testnet`, `11.28` to `61.28` NEAR (`26MBjFhW…`, `HwBz5Dz8…`, `DCpxGNjH…`, `8gtypzbX…`, `7RpKWquW…`), for the global contract;
+  - one into `accord-v1.testnet`, the OutLayer owner (`BpM4e6Wi…`).
+
+  A seventh (`accord-r8-fund7`) went into the operator buyer `northwind-demo.testnet`, which held `0.15` NEAR (`HTTeopLi…`).
+- **Proofs on release 8.** `make negotiate` produced `a152.accord-v2.testnet`, `Attested` on attempt 1: the contract accepted an `11408`-byte output and checked its model. `make verify DEAL=a152.accord-v2.testnet` printed:
+  - `code hash 5mrq8QVs… = release 8`;
+  - `sealed    outcome signature ok · ML-DSA-65 co-signature verifies under the pinned key · terms hash recomputed · 3 model responses recovered to verified keys · model z-ai/glm-5.3-flash as agreed · commitments match · agreement matches · ok`;
+  - `release   sealed-table run 167867 = task 468335 · wasm 0a4bd4e3… · outlayer-verify proven · payee run 167870 = task 468339 · … proven · observer run 167871 = task 468341 · … proven · ok`;
+  - `model … · the run's evidence file not checked: the evidence store has no file 29ed8605eee3… · ok`;
+  - `verify: 6 checks ok · 1 not checked` (`payee` not checked: no recipient yet).
+
+  The hosted "Try a deal" ran on release 8 the same day: `platform/app/e2e/try-without-wallet.mjs` against `https://useaccord.tech/app` opened `a153.accord-v2.testnet` and ran it end to end in `4:21`:
+  - sealed, approved and funded;
+  - the recipient proven by the release 8 Payee;
+  - the agent paid with no click (`11.00 tUSDC`, `53 s` after it started);
+  - a redirect refused `ERR_PAYEE_MISMATCH`;
+  - the key revoked and the room closed (`+2.099` NEAR and `+68.00 tUSDC` back to the faucet).
+
+  `make verify DEAL=a153.accord-v2.testnet` printed `payee     halcyon-mm.testnet · proof useaccord.tech signed by the release's payee key · ML-DSA-65 co-signature verifies under the pinned key · authority approved · buyer accepted · active · ok` and `verify: 7 checks ok`.
+
+  The evidence store is part of this change and is not on the hosted app until it reaches `main` and Railway redeploys. Until then every release 8 run's upload is refused (`404`) and its evidence is lost. `a152`'s file was not kept, and `verify` says so instead of reading `ok`.
+- **Not done.**
+  - **`accord-usdc.testnet` stays on release 7.** Its owner key is not on the machine that cut this release, so its agreements keep release 7's code and jobs. Release 8's builds can be published there later with `RELEASE_FROM=accord-v2.testnet`, as for release 7.
+  - **Receipts.** They do not carry the evidence file yet: `attestation` in a receipt still rests on the signed summary, and `make verify` is where the run's evidence is checked.
+  - **Factory events.** The factory's governance events from section 40 are not built into receipts.
+  - **x5c chains.** NVIDIA's x5c chains are not walked.
+  - **The cause of an `infrastructure` attempt.** Release 8's model check runs before the outcome is read, and a Sealed Table `infrastructure` answer names no model. Such an attempt records `negotiation_failed` with reason `model differs` instead of `infrastructure`, and the room shows that cause. Retries are unaffected: it still counts as one failed attempt. A later release fixes it; the agreement code stays release 8's (`5mrq8QVs…`) until then.
+- **`make verify` on old runs.** OutLayer no longer returns the `input` and `output` layers for some old job runs. On 13 Dec 2026 `outlayer-verify job 28492` (`a6`'s Sealed Table key run) fell back from the archival RPC (`429`) to OutLayer's API copy and returned neither layer. The release proof read a missing layer as a failed one, so `a6` printed `6 checks ok · 1 failed`. Now a de-listed run whose quote and binding pass, and whose payload layers are missing or pass, reads `not checked`: `worker build no longer approved; quote and binding pass; input and output not returned by OutLayer for this run, so not checked`. A returned layer that fails is still a failure (`packages/sdk/src/release-node.ts`, `docs/verify.md`).

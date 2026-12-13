@@ -7,6 +7,7 @@
 pub mod factory;
 pub mod http;
 pub mod keys;
+pub mod pq;
 pub mod rpc;
 pub mod testing;
 

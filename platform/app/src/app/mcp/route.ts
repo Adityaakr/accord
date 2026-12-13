@@ -7,7 +7,7 @@ import { readDeps } from "@accord/mcp/deps";
 import type { McpDeps } from "@accord/mcp/tools";
 import { accord, factories } from "@/server/accord";
 import { clientIp, takeAll } from "@/server/ratelimit";
-import { modelProof, releaseProof } from "@/server/release";
+import { evidenceProof, modelProof, releaseProof } from "@/server/release";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +27,7 @@ function deps(): McpDeps {
         approvalsUrl: process.env.ACCORD_APPROVALS_URL || undefined,
         releaseProof: releaseProof(),
         modelProof: modelProof(),
+        evidenceProof: evidenceProof(),
       }),
     };
   }

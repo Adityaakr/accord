@@ -39,6 +39,7 @@
   "dependencies": {
     "@noble/curves": "1.9.7",
     "@noble/hashes": "1.8.0",
+    "@noble/post-quantum": "0.4.1",
     "@phala/dcap-qvl": "0.7.0",
     "canonicalize": "2.1.0",
     "eciesjs": "0.4.18",

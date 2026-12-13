@@ -1,6 +1,7 @@
 //! The `negotiate` run end to end (ARCHITECTURE.md 8.3) and its signed output (INTERFACES.md 7.1).
 
 use crate::attest::{self, Attestation};
+use crate::evidence;
 use crate::host::Host;
 use crate::keys;
 use crate::nearai::{self, ResponseRecord};
@@ -11,7 +12,7 @@ use accord_core::hash::{jcs, jcs_sha256, sha256, to_hex};
 use accord_core::limits::{self, Role};
 use accord_core::terms::structural;
 use accord_core::{Kind, Terms};
-use accord_jobkit::keys::sign;
+use accord_jobkit::pq;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Map, Value};
 
@@ -22,6 +23,22 @@ pub const TEMPERATURE: f64 = 0.2;
 /// 400 tokens; 2500 leaves headroom for a long transcript.
 pub const MAX_TOKENS: u32 = 2500;
 pub const REASONING_EFFORT: &str = "low";
+
+/// `hex(sha256(JCS(...)))` of everything that tells the negotiators what to do (release 8): both prompts, the
+/// message schema and the sampling settings. It is in the `pubkey` output, which the release's attested key run
+/// signs, and in every negotiation output, so a prompt edit reads as `protocol_sha256` changing between releases,
+/// not only as a new opaque wasm hash. Recompute it from `jobs/sealed-table/prompts/` at the release's commit.
+pub fn protocol_sha256() -> String {
+    to_hex(&jcs_sha256(&json!({
+        "buyer_prompt": protocol::BUYER_PROMPT,
+        "vendor_prompt": protocol::VENDOR_PROMPT,
+        "message_schema": protocol::MESSAGE_SCHEMA,
+        "temperature": TEMPERATURE.to_string(),
+        "max_tokens": MAX_TOKENS,
+        "reasoning_effort": REASONING_EFFORT,
+        "max_reasons": protocol::MAX_REASONS,
+    })))
+}
 
 pub struct Secrets {
     pub seed: [u8; 32],
@@ -128,7 +145,7 @@ impl Out {
     }
 }
 
-fn model_summary(model: &str, a: &Attestation) -> Value {
+fn model_summary(model: &str, a: &Attestation, evidence_sha256: Option<&str>) -> Value {
     if a.local {
         return json!({
             "id": model,
@@ -155,6 +172,9 @@ fn model_summary(model: &str, a: &Attestation) -> Value {
     });
     if rejected > 0 {
         m["rejected_candidates"] = json!(rejected);
+    }
+    if let Some(h) = evidence_sha256 {
+        m["evidence_sha256"] = json!(h);
     }
     m
 }
@@ -215,6 +235,7 @@ pub fn negotiate_with(
     ai: &mut dyn Ai,
 ) -> Value {
     let key = keys::signing_key(&secrets.seed);
+    let pq_key = keys::pq_signing_key(&secrets.seed);
     let Some((agreement, nonce)) = valid_input(input) else {
         return accord_jobkit::error_output(
             "negotiate",
@@ -225,15 +246,26 @@ pub fn negotiate_with(
     out.set("mode", json!("negotiate"));
     out.set("agreement", json!(agreement));
     out.set("request_nonce", json!(nonce));
+    out.set("protocol_sha256", json!(protocol_sha256()));
     if ai.local() {
         out.set("local", json!(true));
     }
-    match run(host, src, agreement, nonce, secrets, ai, out) {
-        Ok(value) => sign(value, &key),
+    let mut sidecar = None;
+    let result = run(host, src, agreement, nonce, secrets, ai, out, &mut sidecar);
+    // The evidence goes to the store after the run, so a slow store never delays the negotiation; never after the
+    // deadline, so it never costs the answer. Its hash is bound in the output either way.
+    if let Some(sc) = &sidecar {
+        if host.millis() < evidence::UPLOAD_DEADLINE_MS {
+            let _ = evidence::upload(host, &evidence::store_url(), &key, sc);
+        }
+    }
+    match result {
+        Ok(value) => pq::sign_hybrid(value, &key, &pq_key),
         Err(why) => accord_jobkit::error_output("negotiate", why),
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     host: &dyn Host,
     src: &dyn StateSource,
@@ -242,6 +274,7 @@ fn run(
     secrets: &Secrets,
     ai: &mut dyn Ai,
     out: Out,
+    sidecar: &mut Option<evidence::Sidecar>,
 ) -> Result<Value, &'static str> {
     // 1. State, for an agreement a compiled factory created (else an unsigned error, nothing spent).
     let st: AgreementState = match state::read(host, src, agreement, nonce) {
@@ -249,7 +282,7 @@ fn run(
         Err(ReadError::Infrastructure(e)) => return Ok(out.infrastructure(&e)),
         Err(ReadError::NotAccord(why)) => return Err(why),
     };
-    Ok(negotiate_state(host, &st, secrets, ai, out))
+    Ok(negotiate_state(host, &st, secrets, ai, out, nonce, sidecar))
 }
 
 fn negotiate_state(
@@ -258,6 +291,8 @@ fn negotiate_state(
     secrets: &Secrets,
     ai: &mut dyn Ai,
     mut out: Out,
+    request_nonce: &str,
+    sidecar: &mut Option<evidence::Sidecar>,
 ) -> Value {
     out.set("release", json!(st.release));
     out.set("buyer_commitment", json!(st.buyer_commitment.commitment));
@@ -298,7 +333,18 @@ fn negotiate_state(
     if att.verified_signers().is_empty() {
         return out.infrastructure("attestation: no model candidate verified");
     }
-    let model = model_summary(&st.model, &att);
+    *sidecar = evidence::build(
+        &evidence::Run {
+            agreement: &st.account,
+            request_nonce,
+            release: u64::from(st.release),
+            model: &st.model,
+            fetched_at: host.now_secs(),
+        },
+        &att,
+        &pq::pq_pubkey_bytes(&keys::pq_signing_key(&secrets.seed)),
+    );
+    let model = model_summary(&st.model, &att, sidecar.as_ref().map(|s| s.sha256.as_str()));
 
     // 4 to 6. The protocol.
     let ctx = Context {
@@ -455,8 +501,13 @@ pub fn handle(
     };
     match mode.as_str() {
         "pubkey" => keys::pubkey_output(&secrets.seed),
+        "pq_pubkey" => accord_jobkit::pq::pq_key_output(
+            keys::JOB,
+            &keys::signing_key(&secrets.seed),
+            &keys::pq_signing_key(&secrets.seed),
+        ),
         "negotiate" => negotiate(host, src, input, &secrets),
-        other => accord_jobkit::error_output(other, "mode must be pubkey or negotiate"),
+        other => accord_jobkit::error_output(other, "mode must be pubkey, pq_pubkey or negotiate"),
     }
 }
 
@@ -465,7 +516,7 @@ pub fn secrets_from_env(mode: &str) -> Result<Secrets, String> {
     let seed = accord_jobkit::keys::seed_from_env(keys::SEED_VAR)?;
     let api_key = match std::env::var(NEARAI_KEY_VAR) {
         Ok(k) if !k.trim().is_empty() => k.trim().to_string(),
-        _ if mode == "pubkey" => String::new(),
+        _ if mode == "pubkey" || mode == "pq_pubkey" => String::new(),
         _ => return Err(format!("{NEARAI_KEY_VAR} is not set")),
     };
     Ok(Secrets { seed, api_key })
