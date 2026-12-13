@@ -10,6 +10,12 @@ const record: AttestationRecord = {
   executed_wasm_sha256: WASM, caller_account_id: "accord-v2.testnet", transaction_hash: "3nceFkkX9gLnzNgH8ruWkWtTvH5eDBB5BHsZ2mNy27Lm",
 };
 
+// outlayer-verify --json for a run whose every layer passed (exit 0 alone, without the layers, is never proven).
+const proven = JSON.stringify({
+  authenticity: { verdict: "pass" }, identity: { verdict: "pass" }, binding: { verdict: "pass" }, input: { verdict: "pass" }, output: { verdict: "pass" },
+  measurements: { mrtd: "7fe6" },
+});
+
 function proof(rec: AttestationRecord | null, result: Partial<RunResult>) {
   const calls: string[][] = [];
   const p = releaseProof({
@@ -22,7 +28,7 @@ function proof(rec: AttestationRecord | null, result: Partial<RunResult>) {
 
 describe("release proof", () => {
   it("verifies OutLayer's task for the request, not the request id itself", async () => {
-    const { p, calls } = proof(record, { code: 0 });
+    const { p, calls } = proof(record, { code: 0, stdout: proven });
     expect(await p(job)).toMatchObject({ status: "ok" });
     expect(calls[0]).toEqual(["job", "28880", "--network", "testnet", "--api", "https://testnet-api.outlayer.ai", "--json", "--no-color"]);
   });
