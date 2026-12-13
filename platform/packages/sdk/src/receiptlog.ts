@@ -138,7 +138,7 @@ export function receiptKey(secret: string): ReceiptKey {
   return { publicKey: kp.getPublicKey().toString(), sign: (m) => kp.sign(m).signature };
 }
 
-export function seal(record: LogRecord, key?: ReceiptKey | null): SealedRecord {
+export function sealRecord(record: LogRecord, key?: ReceiptKey | null): SealedRecord {
   if (!RECORD_SCHEMAS.includes(record.schema)) throw new Error(`unknown record schema ${String(record.schema)}`);
   const binding_hash = bindingHash(record);
   const sig = key

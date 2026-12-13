@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { KeyPair } from "near-api-js";
 import {
-  LOG_GENESIS, chainEntry, commitValue, configChange, logReceipt, receiptKey, seal, verifyChain, verifyLogReceipt,
+  LOG_GENESIS, chainEntry, commitValue, configChange, logReceipt, receiptKey, sealRecord, verifyChain, verifyLogReceipt,
   type ActionRecord, type LogEntry, type LogRecord,
 } from "../src/receiptlog.js";
 
