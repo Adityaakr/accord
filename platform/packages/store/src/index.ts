@@ -78,7 +78,10 @@ async function db(): Promise<pg.Pool | null> {
   if (!process.env.DATABASE_URL) return null;
   if (!pool) {
     pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 5 });
-    ready = pool.query(SCHEMA + ORG_SCHEMA + AGENT_LOG_SCHEMA + ALERT_SCHEMA + TENDER_AGENT_SCHEMA + TENDER_TIMELOCK_SCHEMA + TENDER_WORK_SCHEMA).then(() => undefined);
+    // One multi-statement query is one transaction; the advisory lock makes processes that start together (app, agent,
+    // keeper, parallel tests) create the schema one at a time: concurrent `create table if not exists` on a new table
+    // otherwise fails with a duplicate key in pg_type.
+    ready = pool.query("select pg_advisory_xact_lock(4130414);" + SCHEMA + ORG_SCHEMA + AGENT_LOG_SCHEMA + ALERT_SCHEMA + TENDER_AGENT_SCHEMA + TENDER_TIMELOCK_SCHEMA + TENDER_WORK_SCHEMA).then(() => undefined);
   }
   await ready;
   return pool;
