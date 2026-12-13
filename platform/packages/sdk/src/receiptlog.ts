@@ -17,9 +17,12 @@ import { jcsSha256 } from "./hash.js";
 export const LOG_GENESIS = "0".repeat(64);
 /** The log the hosted app and Accord's own services seal into. */
 export const OPS_LOG = "accord-ops";
-/** A record's `schema`: a change to configuration or authority, one model call, or one step an agent took. */
+/**
+ * A record's `schema`: a change to configuration or authority, one model call, or one step an agent took. The same
+ * three names `accord.receipt.v1` uses for on-chain events; these are their off-chain records.
+ */
 export const RECORD_SCHEMAS = ["accord.change.v1", "accord.inference.v1", "accord.action.v1"] as const;
-export type RecordSchema = (typeof RECORD_SCHEMAS)[number];
+export type LogRecordSchema = (typeof RECORD_SCHEMAS)[number];
 /** What changed, in CooL's vocabulary so an exporter can map it one to one. */
 export const CHANGE_KINDS = ["prompt", "model", "params", "policy", "dataset", "agent-permission", "tool"] as const;
 export type ChangeKind = (typeof CHANGE_KINDS)[number];
@@ -111,7 +114,8 @@ export interface LogCheckpoint {
   block?: number;
 }
 
-export const bindingHash = (record: LogRecord): string => jcsSha256(record);
+/** `sha256:<hex>` of JCS(record): the same binding as `accord.receipt.v1` (INTERFACES.md section 16). */
+export const bindingHash = (record: LogRecord): string => `sha256:${jcsSha256(record)}`;
 export const signatureMessage = (binding: string): string => `accord-receipt:v1:${binding}`;
 const sigHash = (sig: ReceiptSignature | null): string | null => (sig ? jcsSha256(sig) : null);
 
