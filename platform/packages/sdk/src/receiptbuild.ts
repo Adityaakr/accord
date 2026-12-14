@@ -39,6 +39,23 @@ export const TX_API: Record<string, string> = {
 /** One JSON-RPC call by method name. */
 export type RpcCall = <T>(method: string, params: object) => Promise<T>;
 
+/** A build's stop: `check` refuses a request once `fail` has recorded a failure of the same build. */
+interface Gate {
+  check(): void;
+  fail(e: unknown): void;
+}
+
+/** Runs `task` unless the gate is shut, and shuts it on a failure `final` counts, before its slot is given up. */
+async function gated<T>(gate: Gate | undefined, task: () => Promise<T>, final: (e: unknown) => boolean = () => true): Promise<T> {
+  gate?.check();
+  try {
+    return await task();
+  } catch (e) {
+    if (final(e)) gate?.fail(e);
+    throw e;
+  }
+}
+
 /** Runs at most `max` tasks at once; the rest wait their turn in order. */
 export class Limiter {
   private active = 0;
@@ -122,8 +139,8 @@ export class ReceiptBuilder {
   readonly urls: string[];
   /** The regular RPCs asked first for transactions and proofs (empty when only the archive is asked, or with `call`). */
   readonly recentUrls: string[];
-  private readonly archive: <T>(method: string, params: object, o?: { deadlineMs?: number }) => Promise<T>;
-  private readonly recent: RpcCall | null;
+  private readonly archive: <T>(method: string, params: object, o?: { deadlineMs?: number; gate?: Gate }) => Promise<T>;
+  private readonly recent: (<T>(method: string, params: object, gate?: Gate) => Promise<T>) | null;
   private readonly read: RpcCall;
   private readonly now: () => string;
   private head?: Promise<{ head: LightClientBlock; hash: string; producers: BlockProducer[] }>;
@@ -140,7 +157,7 @@ export class ReceiptBuilder {
     this.recentUrls = [];
     if (o.call) {
       const call = o.call;
-      this.archive = <T>(method: string, params: object) => archival.run(() => call<T>(method, params));
+      this.archive = <T>(method: string, params: object, p?: { gate?: Gate }) => archival.run(() => gated(p?.gate, () => call<T>(method, params)));
       this.read = o.call;
       if (typeof o.recent === "function") recent = o.recent;
     } else {
@@ -150,7 +167,7 @@ export class ReceiptBuilder {
       const archiveRpc = new PacedRpc(this.urls, { pauseMs: 3000, maxPauseMs: 15_000, deadlineMs: 30_000, ...o.pacing?.archival });
       const readUrls = rpcEndpoints(o.readRpc, o.network);
       const reader = new RotatingRpcProvider(readUrls.length ? [...readUrls, ...this.urls] : this.urls, { rounds: 3, wait: 1000, ...o.rpcOptions });
-      this.archive = <T>(method: string, params: object, p?: { deadlineMs?: number }) => archival.run(() => archiveRpc.call<T>(method, params, p));
+      this.archive = <T>(method: string, params: object, p?: { deadlineMs?: number; gate?: Gate }) => archival.run(() => gated(p?.gate, () => archiveRpc.call<T>(method, params, { deadlineMs: p?.deadlineMs })));
       this.read = <T>(method: string, params: object) => rpcRequest<T>(reader, method, params);
       if (typeof o.recent === "function") recent = o.recent;
       else if (o.recent !== false) {
@@ -167,7 +184,7 @@ export class ReceiptBuilder {
     }
     if (recent) {
       const r = recent;
-      this.recent = <T>(method: string, params: object) => regular.run(() => r<T>(method, params));
+      this.recent = <T>(method: string, params: object, gate?: Gate) => regular.run(() => gated(gate, () => r<T>(method, params), (e) => !isNotKeptHere(e)));
     } else this.recent = null;
     this.now = o.now ?? (() => new Date().toISOString());
   }
@@ -177,14 +194,14 @@ export class ReceiptBuilder {
    * only busy, the archive is asked if it can answer now; a request never waits on the archive for what a regular
    * node keeps (it refills in minutes: better a quick 503 the caller retries than a queue behind it).
    */
-  private async call<T>(method: string, params: object): Promise<T> {
-    if (!this.recent) return this.archive<T>(method, params);
+  private async call<T>(method: string, params: object, gate?: Gate): Promise<T> {
+    if (!this.recent) return this.archive<T>(method, params, { gate });
     try {
-      return await this.recent<T>(method, params);
+      return await this.recent<T>(method, params, gate);
     } catch (e) {
       if (!isNotKeptHere(e)) throw e;
-      if (isRpcBusy(e)) return this.archive<T>(method, params, { deadlineMs: 0 });
-      return this.archive<T>(method, params);
+      if (isRpcBusy(e)) return this.archive<T>(method, params, { deadlineMs: 0, gate });
+      return this.archive<T>(method, params, { gate });
     }
   }
 
@@ -265,12 +282,22 @@ export class ReceiptBuilder {
   private async proveEvents(tx: RawTxStatus, events: EventRef[], context: Awaited<ReturnType<ReceiptBuilder["context"]>>): Promise<AccordReceipt[]> {
     const { head, hash, producers } = await this.finalHead();
     const proofs = new Map<string, Promise<LightClientProof>>();
+    // once a proof of this build fails, a proof not yet sent is refused with that failure instead of being sent
+    let failed: { e: unknown } | undefined;
+    const gate: Gate = {
+      check: () => {
+        if (failed) throw failed.e;
+      },
+      fail: (e) => {
+        failed ??= { e };
+      },
+    };
     const prove = (id: string, outcome: OutcomeWithId): Promise<LightClientProof> => {
       let p = proofs.get(id);
       if (!p) {
         p = id === tx.transaction.hash
-          ? this.call<LightClientProof>("EXPERIMENTAL_light_client_proof", { type: "transaction", transaction_hash: id, sender_id: tx.transaction.signer_id, light_client_head: hash })
-          : this.call<LightClientProof>("EXPERIMENTAL_light_client_proof", { type: "receipt", receipt_id: id, receiver_id: outcome.outcome.executor_id, light_client_head: hash });
+          ? this.call<LightClientProof>("EXPERIMENTAL_light_client_proof", { type: "transaction", transaction_hash: id, sender_id: tx.transaction.signer_id, light_client_head: hash }, gate)
+          : this.call<LightClientProof>("EXPERIMENTAL_light_client_proof", { type: "receipt", receipt_id: id, receiver_id: outcome.outcome.executor_id, light_client_head: hash }, gate);
         // a refusal is read where the proof is awaited; this keeps it from also being reported unhandled
         p.catch(() => undefined);
         proofs.set(id, p);

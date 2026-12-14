@@ -202,6 +202,33 @@ describe("requests in flight", () => {
   });
 });
 
+describe("a failed proof stops the build's other proofs", () => {
+  it("sends no further proof once one has failed", async () => {
+    const f = fixture("a6");
+    // the transaction whose receipts need the most proofs
+    const counts = await Promise.all(f.txs.map(async (tx) => {
+      const r = recorded(f);
+      await new ReceiptBuilder({ network: "testnet", call: r.call, now: () => f.built_at }).forTransaction(f.agreement, tx);
+      return r.stats.byMethod.get(PROOF) ?? 0;
+    }));
+    const most = Math.max(...counts);
+    expect(most).toBeGreaterThan(1);
+    const tx = f.txs[counts.indexOf(most)]!;
+    const { call } = recorded(f, 2);
+    const asked: string[] = [];
+    const failing: RpcCall = async <T,>(method: string, params: object): Promise<T> => {
+      if (method === PROOF) {
+        asked.push(jcs(params));
+        if (asked.length === 1) throw new RpcUnavailableError(method, true, 1, { url: "https://archive.example", error: new Error("429") });
+      }
+      return call<T>(method, params);
+    };
+    const b = new ReceiptBuilder({ network: "testnet", call: failing, concurrency: { archival: 1 }, now: () => f.built_at });
+    await expect(b.forTransaction(f.agreement, tx)).rejects.toThrow(/unavailable/i);
+    expect(asked).toHaveLength(1);
+  });
+});
+
 describe("an agreement's release is read once", () => {
   it("reads get_agreement and the factory's release once for all of a recording's transactions", async () => {
     const f = fixture("a6");

@@ -45,10 +45,6 @@ describe("built receipts", () => {
     await s.put("k", "a1.accord-v2.testnet", "TX1", "[]");
     expect(await s.get("k")).toBeNull();
   });
-
-  it("creates its table with a bounded key", () => {
-    expect(BUILT_RECEIPT_SCHEMA).toMatch(/create table if not exists built_receipts \(key text primary key check \(length\(key\) <= 400\)/);
-  });
 });
 
 describe.skipIf(!process.env.ACCORD_TEST_DATABASE_URL)("built receipts (Postgres)", () => {
@@ -64,6 +60,25 @@ describe.skipIf(!process.env.ACCORD_TEST_DATABASE_URL)("built receipts (Postgres
       expect(await s.get(key)).toBe("first");
       await pool.query("delete from built_receipts where key = $1", [key]);
     } finally {
+      await pool.end();
+    }
+  });
+
+  it("keeps a key of up to 400 characters and refuses a longer one", async () => {
+    const { default: pgm } = await import("pg");
+    const pool = new pgm.Pool({ connectionString: process.env.ACCORD_TEST_DATABASE_URL, max: 1 });
+    const stem = `test|${Date.now()}|${Math.random()}|`;
+    const fits = stem.padEnd(400, "k");
+    const long = stem.padEnd(401, "k");
+    try {
+      await pool.query(BUILT_RECEIPT_SCHEMA);
+      const s = builtReceiptStore({ db: async () => pool });
+      await s.put(fits, "a1.accord-v2.testnet", "TX1", "kept");
+      expect(await s.get(fits)).toBe("kept");
+      await expect(s.put(long, "a1.accord-v2.testnet", "TX1", "refused")).rejects.toThrow();
+      expect(await s.get(long)).toBeNull();
+    } finally {
+      await pool.query("delete from built_receipts where key = $1 or key = $2", [fits, long]);
       await pool.end();
     }
   });
