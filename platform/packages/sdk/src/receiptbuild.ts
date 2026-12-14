@@ -177,7 +177,7 @@ export class ReceiptBuilder {
           // a regular node that does not keep the transaction says so at once and the archive is asked; one that is
           // only busy is waited for, paced, for a few seconds first (a FastNEAR host lets a keyless caller about 50
           // requests at once, then about one a second: it refills in seconds, the archive in minutes)
-          const recentRpc = new PacedRpc(this.recentUrls, { pauseMs: 1000, maxPauseMs: 4000, deadlineMs: 8000, ...o.pacing?.recent });
+          const recentRpc = new PacedRpc(this.recentUrls, { pauseMs: 1000, maxPauseMs: 4000, deadlineMs: 8000, waitForPausedAfterNotKept: true, ...o.pacing?.recent });
           recent = <T>(method: string, params: object) => recentRpc.call<T>(method, params);
         }
       }

@@ -55,7 +55,27 @@ describe("PacedRpc", () => {
     expect(r.log.filter((l) => l.includes("a.example"))).toHaveLength(1);
   });
 
-  it("throws a 'not kept' answer at once rather than waiting on an endpoint that keeps refusing", async () => {
+  it("waits, when told to, for a paused endpoint that may keep what another said it does not", async () => {
+    let refused = false;
+    const r = rig((host) => {
+      if (host === "a.example") return unknownTx;
+      if (!refused) { refused = true; return limited; }
+      return ok("kept");
+    });
+    const p = new PacedRpc([B, A], { pauseMs: 1000, deadlineMs: 8000, waitForPausedAfterNotKept: true, fetch: r.fetchFn, now: r.now, sleep: r.sleep });
+    expect(await p.call("EXPERIMENTAL_tx_status", {})).toBe("kept");
+    expect(r.log).toEqual(["0 b.example EXPERIMENTAL_tx_status", "0 a.example EXPERIMENTAL_tx_status", "1000 b.example EXPERIMENTAL_tx_status"]);
+  });
+
+  it("throws the 'not kept' answer, never busy, when the paused endpoint does not resume before the deadline", async () => {
+    const r = rig((host) => (host === "a.example" ? unknownTx : limited));
+    const p = new PacedRpc([B, A], { pauseMs: 1000, deadlineMs: 500, waitForPausedAfterNotKept: true, fetch: r.fetchFn, now: r.now, sleep: r.sleep });
+    const e = await p.call("EXPERIMENTAL_tx_status", {}).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(RpcAnswerError);
+    expect((e as RpcAnswerError).cause_name).toBe("UNKNOWN_TRANSACTION");
+  });
+
+  it("throws a 'not kept' answer at once, by default (the archive), rather than waiting on an endpoint that keeps refusing", async () => {
     for (const urls of [[A, B], [B, A]]) {
       const r = rig((host) => (host === "a.example" ? unknownTx : limited));
       const p = new PacedRpc(urls, { pauseMs: 1000, deadlineMs: 30_000, fetch: r.fetchFn, now: r.now, sleep: r.sleep });

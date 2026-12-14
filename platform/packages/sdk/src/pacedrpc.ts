@@ -7,7 +7,8 @@
 // resume, until a deadline. An endpoint that does not serve a method (dRPC has no light-client proofs) is not asked
 // for it again. An answer that the endpoint does not keep what was asked (a regular node keeps a day or two of
 // history, each a different span) sends the request to the next endpoint that is not paused, and is thrown when
-// none is left to ask now: a busy endpoint is never waited for to overrule it.
+// none is left to ask now (with `waitForPausedAfterNotKept`, when none is left to ask by the deadline): a busy
+// endpoint never turns it into a failure as busy.
 // Any other error is the request's answer and is thrown at once, named by nearcore's cause, never sent again.
 // Browser-safe (fetch only).
 
@@ -20,6 +21,11 @@ export interface PacedRpcOptions {
   maxPauseMs?: number;
   /** How long one request may wait for an endpoint before it fails as busy (ms, default 10000). */
   deadlineMs?: number;
+  /**
+   * After an endpoint said it does not keep what was asked, still wait (within the deadline) for a paused endpoint
+   * that may keep it (default false: the answer is thrown at once). On for nodes that each keep a different span.
+   */
+  waitForPausedAfterNotKept?: boolean;
   /** One attempt's timeout (ms, default 20000). */
   timeoutMs?: number;
   fetch?: typeof fetch;
@@ -59,7 +65,7 @@ export class PacedRpc {
     if (!urls.length) throw new Error("PacedRpc needs at least one URL");
     this.urls = urls;
     this.endpoints = urls.map((url) => ({ url, pausedUntil: 0, pause: 0, lacks: new Set<string>() }));
-    this.o = { pauseMs: 1000, maxPauseMs: 8000, deadlineMs: 10_000, timeoutMs: 20_000, ...o };
+    this.o = { pauseMs: 1000, maxPauseMs: 8000, deadlineMs: 10_000, timeoutMs: 20_000, waitForPausedAfterNotKept: false, ...o };
     this.fetchFn = o.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
     this.now = o.now ?? Date.now;
     this.sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
@@ -124,7 +130,7 @@ export class PacedRpc {
       }
       const wait = e.pausedUntil - this.now();
       if (wait > 0) {
-        if (notKeptError) throw notKeptError;
+        if (notKeptError && (!this.o.waitForPausedAfterNotKept || this.now() + wait > deadline)) throw notKeptError;
         if (this.now() + wait > deadline) throw new RpcUnavailableError(method, rateLimited, attempts, last ?? { url: e.url, error: new Error("paused") }, this.urls);
         await this.sleep(wait);
         continue;
