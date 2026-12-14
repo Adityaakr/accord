@@ -55,6 +55,20 @@ describe("PacedRpc", () => {
     expect(r.log.filter((l) => l.includes("a.example"))).toHaveLength(1);
   });
 
+  it("throws a 'not kept' answer at once rather than waiting on an endpoint that keeps refusing", async () => {
+    for (const urls of [[A, B], [B, A]]) {
+      const r = rig((host) => (host === "a.example" ? unknownTx : limited));
+      const p = new PacedRpc(urls, { pauseMs: 1000, deadlineMs: 30_000, fetch: r.fetchFn, now: r.now, sleep: r.sleep });
+      const e = await p.call("EXPERIMENTAL_tx_status", {}).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(RpcAnswerError);
+      expect((e as RpcAnswerError).cause_name).toBe("UNKNOWN_TRANSACTION");
+      expect(r.now()).toBe(0);
+      // a second request does not wait for the paused endpoint either
+      await expect(p.call("EXPERIMENTAL_tx_status", {})).rejects.toBeInstanceOf(RpcAnswerError);
+      expect(r.now()).toBe(0);
+    }
+  });
+
   it("does not ask an endpoint again for a method it does not serve, and still asks it for others", async () => {
     const r = rig((host, method) => (host === "c.example" && method === "EXPERIMENTAL_light_client_proof" ? noMethod : ok(host)));
     const p = new PacedRpc([C, A], { fetch: r.fetchFn, now: r.now, sleep: r.sleep });

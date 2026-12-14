@@ -6,7 +6,8 @@
 // and cleared by its next answer; requests go round the endpoints that are not paused and wait for the first to
 // resume, until a deadline. An endpoint that does not serve a method (dRPC has no light-client proofs) is not asked
 // for it again. An answer that the endpoint does not keep what was asked (a regular node keeps a day or two of
-// history, each a different span) sends the request to the next endpoint, and is thrown when every one has said so.
+// history, each a different span) sends the request to the next endpoint that is not paused, and is thrown when
+// none is left to ask now: a busy endpoint is never waited for to overrule it.
 // Any other error is the request's answer and is thrown at once, named by nearcore's cause, never sent again.
 // Browser-safe (fetch only).
 
@@ -123,6 +124,7 @@ export class PacedRpc {
       }
       const wait = e.pausedUntil - this.now();
       if (wait > 0) {
+        if (notKeptError) throw notKeptError;
         if (this.now() + wait > deadline) throw new RpcUnavailableError(method, rateLimited, attempts, last ?? { url: e.url, error: new Error("paused") }, this.urls);
         await this.sleep(wait);
         continue;
@@ -148,7 +150,7 @@ export class PacedRpc {
       if (a.kind === "busy") rateLimited = true;
       e.pause = e.pause ? Math.min(this.o.maxPauseMs, e.pause * 2) : this.o.pauseMs;
       e.pausedUntil = Math.max(e.pausedUntil, this.now() + e.pause);
-      if (this.now() >= deadline) throw new RpcUnavailableError(method, rateLimited, attempts, last, this.urls);
+      if (this.now() >= deadline) throw notKeptError ?? new RpcUnavailableError(method, rateLimited, attempts, last, this.urls);
     }
   }
 
