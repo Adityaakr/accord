@@ -1,9 +1,10 @@
 // /api/receipt/<agreement>/<tx>: malformed input is a 400 before any RPC call, a transaction with no Accord event of
 // the agreement is a 404, a busy RPC a 503 with Retry-After; one event is one receipt, several a bundle; ?download=1
-// names the file; built receipts are cached per (agreement, tx, receipt, log), for a while and up to a cap.
+// names the file; built receipts are cached per (agreement, tx, receipt, log), for a while and up to a cap, and for
+// good in a durable store when there is one; one build per key at a time.
 import { describe, expect, it } from "vitest";
 import { RpcUnavailableError, type AccordReceipt } from "@accord/sdk";
-import { ReceiptCache, receiptFileName, receiptResponse, type BuildReceipts } from "../src/server/receiptroute";
+import { ReceiptCache, receiptFileName, receiptResponse, type BuildReceipts, type DurableReceipts } from "../src/server/receiptroute";
 
 const TX = "9xQ3n2vC4mTq8yS1dE7fG5hJ6kL3pR2wX4zA8bN1cV7";
 const RID = "4fGh7JkLmN2pQrS5tUvW8xYz1aBcDeF3gH6iJ9kLmNo";
@@ -70,7 +71,12 @@ describe("/api/receipt/<agreement>/<tx>", () => {
     await receiptResponse({ agreement: AG, tx: TX }, build, cache);
     await receiptResponse({ agreement: AG, tx: TX }, build, cache);
     expect(calls).toBe(1);
-    await receiptResponse({ agreement: AG, tx: TX, receipt: RID, log: "0" }, build, cache);
+    // one event of a transaction whose receipts are kept is picked from them
+    const one = await receiptResponse({ agreement: AG, tx: TX, receipt: RID, log: "0" }, build, cache);
+    expect(one.status).toBe(200);
+    expect(calls).toBe(1);
+    // an event the kept receipts do not hold is built
+    await receiptResponse({ agreement: AG, tx: TX, receipt: RID, log: "3" }, build, cache);
     expect(calls).toBe(2);
     let empty = 0;
     await receiptResponse({ agreement: AG, tx: TX.replace("9", "8") }, async () => { empty += 1; return []; }, cache);
@@ -88,5 +94,73 @@ describe("/api/receipt/<agreement>/<tx>", () => {
     expect(cache.get("a")).toBeUndefined();
     t = 1001;
     expect(cache.get("b")).toBeUndefined();
+  });
+
+  it("shares one build between requests for the same key at once", async () => {
+    const cache = new ReceiptCache();
+    let calls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const build: BuildReceipts = async () => { calls += 1; await gate; return [fake("funded")]; };
+    const both = Promise.all([receiptResponse({ agreement: AG, tx: TX }, build, cache), receiptResponse({ agreement: AG, tx: TX }, build, cache)]);
+    release();
+    const [a, b] = await both;
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(calls).toBe(1);
+    // a failed build is not kept: the next request builds again
+    let failing = 0;
+    const busy: BuildReceipts = async () => { failing += 1; throw new RpcUnavailableError("EXPERIMENTAL_tx_status", true, 1, { url: "https://rpc.example", error: new Error("429") }); };
+    const tx2 = TX.replace("9", "7");
+    expect((await receiptResponse({ agreement: AG, tx: tx2 }, busy, cache)).status).toBe(503);
+    expect((await receiptResponse({ agreement: AG, tx: tx2 }, busy, cache)).status).toBe(503);
+    expect(failing).toBe(2);
+  });
+});
+
+describe("the durable receipt store behind the cache", () => {
+  const store = () => {
+    const rows = new Map<string, string>();
+    const puts: string[] = [];
+    const durable: DurableReceipts = {
+      get: async (k) => rows.get(k) ?? null,
+      put: async (k, _a, _t, text) => { puts.push(k); if (!rows.has(k)) rows.set(k, text); },
+    };
+    return { rows, puts, durable };
+  };
+
+  it("keeps each build under the network's scope, and a new process answers from it with no build", async () => {
+    const { rows, puts, durable } = store();
+    let calls = 0;
+    const build: BuildReceipts = async () => { calls += 1; return [fake("funded"), fake("item_reserved", 1)]; };
+    const first = await receiptResponse({ agreement: AG, tx: TX }, build, new ReceiptCache(undefined, undefined, undefined, durable, "testnet"));
+    expect(calls).toBe(1);
+    expect(puts).toEqual([`testnet|${AG}|${TX}||`]);
+    // a restarted app: empty memory, the same store
+    const later = new ReceiptCache(undefined, undefined, undefined, durable, "testnet");
+    const again = await receiptResponse({ agreement: AG, tx: TX }, never, later);
+    expect(again.status).toBe(200);
+    expect(await again.text()).toBe(await first.text());
+    const one = await receiptResponse({ agreement: AG, tx: TX, receipt: RID, log: "1" }, never, later);
+    expect(((await one.json()) as { record: { event: string } }).record.event).toBe("item_reserved");
+    expect(rows.size).toBe(1);
+    // another network's scope does not see it
+    let other = 0;
+    await receiptResponse({ agreement: AG, tx: TX }, async () => { other += 1; return [fake("funded")]; }, new ReceiptCache(undefined, undefined, undefined, durable, "mainnet"));
+    expect(other).toBe(1);
+  });
+
+  it("keeps nothing for an empty build, and reads a broken or failing store as a miss", async () => {
+    const { rows, durable } = store();
+    await receiptResponse({ agreement: AG, tx: TX }, async () => [], new ReceiptCache(undefined, undefined, undefined, durable, "testnet"));
+    expect(rows.size).toBe(0);
+    rows.set(`testnet|${AG}|${TX}||`, "{not json");
+    let calls = 0;
+    const build: BuildReceipts = async () => { calls += 1; return [fake("funded")]; };
+    expect((await receiptResponse({ agreement: AG, tx: TX }, build, new ReceiptCache(undefined, undefined, undefined, durable, "testnet"))).status).toBe(200);
+    expect(calls).toBe(1);
+    const down: DurableReceipts = { get: async () => { throw new Error("db down"); }, put: async () => { throw new Error("db down"); } };
+    const r = await receiptResponse({ agreement: AG, tx: TX }, build, new ReceiptCache(undefined, undefined, undefined, down, "testnet"));
+    expect(r.status).toBe(200);
+    expect(calls).toBe(2);
   });
 });

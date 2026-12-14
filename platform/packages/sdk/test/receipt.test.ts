@@ -5,7 +5,7 @@ import { sha256 } from "@noble/hashes/sha2";
 import { baseEncode } from "near-api-js";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
-  RECEIPT_DOMAINS, ReceiptBuilder, b58, blockHash, jcs, jcsSha256, outcomeHash, pathTo, receiptFile, receiptsIn, sha256Hex, verifyReceipt,
+  RECEIPT_DOMAINS, ReceiptBuilder, RpcUnavailableError, b58, blockHash, jcs, jcsSha256, outcomeHash, pathTo, receiptFile, receiptsIn, sha256Hex, verifyReceipt,
   type AccordReceipt, type LightClientProof, type OutcomeWithId, type ReceiptRecord, type ReceiptVerdict,
 } from "../src/index.js";
 import { fixture, receiptsOf } from "./receiptfixtures.js";
@@ -310,5 +310,24 @@ describe("the builder's kept head", () => {
     refuse = 1;
     const fresh = new ReceiptBuilder({ network: "testnet", call, now: () => f.built_at });
     await expect(fresh.forTransaction(f.agreement, f.txs[0]!)).rejects.toThrow(/not after/);
+  });
+  it("a busy RPC keeps the head: the build fails without reading a new one", async () => {
+    const f = fixture("a13-revoke");
+    let heads = 0, busy = 0;
+    const call = async <T,>(method: string, params: object): Promise<T> => {
+      if (method === "next_light_client_block") heads++;
+      if (method === "EXPERIMENTAL_light_client_proof" && busy > 0) { busy--; throw new RpcUnavailableError(method, true, 1, { url: "https://rpc.example", error: new Error("429") }); }
+      const key = jcs({ method, params });
+      if (!(key in f.calls)) throw new Error(`not recorded: ${key.slice(0, 160)}`);
+      return structuredClone(f.calls[key]) as T;
+    };
+    const b = new ReceiptBuilder({ network: "testnet", call, now: () => f.built_at });
+    await b.forTransaction(f.agreement, f.txs[0]!);
+    const first = heads;
+    busy = 1;
+    await expect(b.forTransaction(f.agreement, f.txs[0]!)).rejects.toThrow(/unavailable/i);
+    expect(heads).toBe(first);
+    expect(verifyReceipt((await b.forTransaction(f.agreement, f.txs[0]!))[0]!).ok).toBe(true);
+    expect(heads).toBe(first);
   });
 });

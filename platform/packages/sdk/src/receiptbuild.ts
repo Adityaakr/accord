@@ -2,8 +2,16 @@
 // light-client proofs, a final head and its block producers, and view calls for the job output and the release. No
 // key and no contract change: it works for every agreement already on chain. Building needs the network; checking the
 // result (`verifyReceipt`) does not. Browser-safe (fetch only).
+//
+// Speed: the public archival endpoint lets a keyless caller only about 30 requests before it refuses them for
+// minutes (measured 14 Dec 2026), so it is asked last. A regular FastNEAR host allows about 50 at once and then about
+// one a second. A transaction and its proofs are asked of the regular RPCs
+// first, which keep about the last day and a half, and of the archive only when a regular node answers that it does
+// not keep them. Each source has its own cap on requests in flight, and the proofs of one transaction are asked
+// together under those caps. What the builder asks for, and so every receipt it builds, is unchanged.
 
-import { rpcEndpoints, rpcRequest, RotatingRpcProvider, type RotatingRpcOptions } from "./chain.js";
+import { isRpcBusy, rpcEndpoints, rpcRequest, RotatingRpcProvider, type RotatingRpcOptions } from "./chain.js";
+import { NOT_KEPT, PacedRpc, type PacedRpcOptions } from "./pacedrpc.js";
 import { jcsSha256, sha256Hex } from "./hash.js";
 import { checkApprovals, b58, blockHash, type BlockProducer, type LightClientBlock, type LightClientProof, type OutcomeWithId } from "./nearproof.js";
 import {
@@ -13,9 +21,9 @@ import { utf8 } from "./bytes.js";
 import type { Network, Release, StoredObservation, RecipientVersion } from "./types.js";
 
 /**
- * Archival RPC per network, in failover order: transactions and light-client proofs older than a few days are only
- * served there. FastNEAR's rate-limits keyless callers; near.org's archival host is deprecated but still answers
- * (13 Dec 2026), so it is the fallback.
+ * Archival RPC per network, in failover order: transactions and light-client proofs older than about a day and a half
+ * are only served there. FastNEAR's rate-limits keyless callers; near.org's archival host is deprecated and refuses
+ * every request with `-429 THIS ENDPOINT IS DEPRECATED` (14 Dec 2026), and is kept last in case it answers again.
  */
 export const ARCHIVAL_RPC: Record<string, string[]> = {
   testnet: ["https://archival-rpc.testnet.fastnear.com", "https://archival-rpc.testnet.near.org"],
@@ -31,6 +39,44 @@ export const TX_API: Record<string, string> = {
 /** One JSON-RPC call by method name. */
 export type RpcCall = <T>(method: string, params: object) => Promise<T>;
 
+/** Runs at most `max` tasks at once; the rest wait their turn in order. */
+export class Limiter {
+  private active = 0;
+  private readonly queue: (() => void)[] = [];
+  constructor(readonly max: number) {
+    if (!(max >= 1)) throw new Error("a limiter needs at least one slot");
+  }
+
+  async run<T>(task: () => Promise<T>): Promise<T> {
+    if (this.active >= this.max) await new Promise<void>((go) => this.queue.push(go));
+    else this.active++;
+    try {
+      return await task();
+    } finally {
+      // the slot passes straight to the next waiter, so `active` never drops below what is running
+      const next = this.queue.shift();
+      if (next) next();
+      else this.active--;
+    }
+  }
+
+  /** Tasks running now. */
+  get running(): number {
+    return this.active;
+  }
+}
+
+/**
+ * Whether a node's answer means it does not keep what was asked (a regular node past its history, or one without the
+ * method), so the archive should be asked instead. A transaction that exists nowhere gets the same answer from the
+ * archive, which is then the answer given.
+ */
+export function isNotKeptHere(e: unknown): boolean {
+  if (isRpcBusy(e)) return true;
+  const text = e instanceof Error ? `${e.name} ${e.constructor.name} ${e.message}` : String(e);
+  return NOT_KEPT.test(text) || /method is not available|method not found/i.test(text);
+}
+
 export interface ReceiptBuilderOptions {
   network: Network;
   /** Archival RPC URLs for transactions and light-client proofs (default: the network's ARCHIVAL_RPC). */
@@ -39,6 +85,17 @@ export interface ReceiptBuilderOptions {
   readRpc?: string | string[];
   /** Answers every request instead (tests replay recorded answers). */
   call?: RpcCall;
+  /**
+   * Asked first for transactions and proofs; the archive (`rpc`, or `call`) only when this answers that it does not
+   * keep them. Default: the regular RPCs of `readRpc` that are not also archival ones; with `call`, none.
+   * `false` asks the archive only.
+   */
+  recent?: string | string[] | RpcCall | false;
+  /** Requests in flight at once to the archive (default 2) and to the regular RPCs for transactions and proofs (default 6). */
+  concurrency?: { archival?: number; recent?: number };
+  /** Pacing of the archive and of the regular RPCs for transactions and proofs (pacedrpc.ts). */
+  pacing?: { archival?: PacedRpcOptions; recent?: PacedRpcOptions };
+  /** Retries of the RPCs for the head, the producers and view calls. */
   rpcOptions?: RotatingRpcOptions;
   /** ISO time to stamp in `built.at` (tests pass a fixed one). */
   now?: () => string;
@@ -53,32 +110,82 @@ interface RawTxStatus {
 /** Where one Accord event sits in its transaction. */
 export interface EventRef { receiptId: string; logIndex: number; event: string }
 
+const urlList = (u: string | string[] | undefined): string[] => (Array.isArray(u) ? u : u ? u.split(",") : []).map((x) => x.trim()).filter(Boolean);
+const sameUrl = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
+
+/** How long an agreement's factory and release, which never change, are kept between calls. */
+const CONTEXT_TTL_MS = 30 * 60_000;
+const CONTEXT_MAX = 500;
+
 export class ReceiptBuilder {
   readonly network: Network;
   readonly urls: string[];
-  private readonly call: RpcCall;
+  /** The regular RPCs asked first for transactions and proofs (empty when only the archive is asked, or with `call`). */
+  readonly recentUrls: string[];
+  private readonly archive: <T>(method: string, params: object, o?: { deadlineMs?: number }) => Promise<T>;
+  private readonly recent: RpcCall | null;
   private readonly read: RpcCall;
   private readonly now: () => string;
   private head?: Promise<{ head: LightClientBlock; hash: string; producers: BlockProducer[] }>;
   private headAt = 0;
+  private readonly kept = new Map<string, { at: number; p: Promise<{ factory: string; release: Release | null }> }>();
 
   constructor(o: ReceiptBuilderOptions) {
     this.network = o.network;
-    const urls = Array.isArray(o.rpc) ? o.rpc : o.rpc ? o.rpc.split(",").map((u) => u.trim()).filter(Boolean) : [];
+    const urls = urlList(o.rpc);
     this.urls = urls.length ? urls : ARCHIVAL_RPC[o.network] ?? [];
+    const archival = new Limiter(o.concurrency?.archival ?? 2);
+    const regular = new Limiter(o.concurrency?.recent ?? 6);
+    let recent: RpcCall | null = null;
+    this.recentUrls = [];
     if (o.call) {
-      this.call = o.call;
+      const call = o.call;
+      this.archive = <T>(method: string, params: object) => archival.run(() => call<T>(method, params));
       this.read = o.call;
+      if (typeof o.recent === "function") recent = o.recent;
     } else {
       if (!this.urls.length) throw new Error(`no archival RPC for ${o.network}: pass rpc`);
-      // the public archival endpoint rate-limits: fewer requests reach it (only transactions and proofs), and those wait and retry
-      const archival = new RotatingRpcProvider(this.urls, { rounds: 5, wait: 1500, ...o.rpcOptions });
+      // the public archival endpoint rate-limits: only what the regular RPCs do not keep reaches it, paced, and a
+      // request waits up to half a minute for it (it refills in minutes)
+      const archiveRpc = new PacedRpc(this.urls, { pauseMs: 3000, maxPauseMs: 15_000, deadlineMs: 30_000, ...o.pacing?.archival });
       const readUrls = rpcEndpoints(o.readRpc, o.network);
       const reader = new RotatingRpcProvider(readUrls.length ? [...readUrls, ...this.urls] : this.urls, { rounds: 3, wait: 1000, ...o.rpcOptions });
-      this.call = <T>(method: string, params: object) => rpcRequest<T>(archival, method, params);
+      this.archive = <T>(method: string, params: object, p?: { deadlineMs?: number }) => archival.run(() => archiveRpc.call<T>(method, params, p));
       this.read = <T>(method: string, params: object) => rpcRequest<T>(reader, method, params);
+      if (typeof o.recent === "function") recent = o.recent;
+      else if (o.recent !== false) {
+        // a node that is also an archive here (a local sandbox) is asked once, as the archive
+        this.recentUrls = (o.recent === undefined ? readUrls : urlList(o.recent)).filter((u) => !this.urls.some((a) => sameUrl(a, u)));
+        if (this.recentUrls.length) {
+          // a regular node that does not keep the transaction says so at once and the archive is asked; one that is
+          // only busy is waited for, paced, for a few seconds first (a FastNEAR host lets a keyless caller about 50
+          // requests at once, then about one a second: it refills in seconds, the archive in minutes)
+          const recentRpc = new PacedRpc(this.recentUrls, { pauseMs: 1000, maxPauseMs: 4000, deadlineMs: 8000, ...o.pacing?.recent });
+          recent = <T>(method: string, params: object) => recentRpc.call<T>(method, params);
+        }
+      }
     }
+    if (recent) {
+      const r = recent;
+      this.recent = <T>(method: string, params: object) => regular.run(() => r<T>(method, params));
+    } else this.recent = null;
     this.now = o.now ?? (() => new Date().toISOString());
+  }
+
+  /**
+   * A transaction or a proof: from a regular RPC when one keeps it, else from the archive. When the regular RPCs are
+   * only busy, the archive is asked if it can answer now; a request never waits on the archive for what a regular
+   * node keeps (it refills in minutes: better a quick 503 the caller retries than a queue behind it).
+   */
+  private async call<T>(method: string, params: object): Promise<T> {
+    if (!this.recent) return this.archive<T>(method, params);
+    try {
+      return await this.recent<T>(method, params);
+    } catch (e) {
+      if (!isNotKeptHere(e)) throw e;
+      if (isRpcBusy(e)) return this.archive<T>(method, params, { deadlineMs: 0 });
+      return this.archive<T>(method, params);
+    }
   }
 
   private view<T>(account: string, method: string, args: object = {}): Promise<T> {
@@ -147,7 +254,9 @@ export class ReceiptBuilder {
     try {
       return await this.proveEvents(tx, events, context);
     } catch (e) {
-      if (!cached) throw e;
+      // a kept head a proof refuses is replaced once; a busy RPC says nothing about the head, and reading a new one
+      // would only spend more of a rate limit
+      if (!cached || isRpcBusy(e)) throw e;
       this.head = undefined;
       return await this.proveEvents(tx, events, context);
     }
@@ -162,18 +271,17 @@ export class ReceiptBuilder {
         p = id === tx.transaction.hash
           ? this.call<LightClientProof>("EXPERIMENTAL_light_client_proof", { type: "transaction", transaction_hash: id, sender_id: tx.transaction.signer_id, light_client_head: hash })
           : this.call<LightClientProof>("EXPERIMENTAL_light_client_proof", { type: "receipt", receipt_id: id, receiver_id: outcome.outcome.executor_id, light_client_head: hash });
+        // a refusal is read where the proof is awaited; this keeps it from also being reported unhandled
+        p.catch(() => undefined);
         proofs.set(id, p);
       }
       return p;
     };
+    // every proof the events need, asked together (each source's limiter caps how many are in flight), then
+    // assembled event by event in execution order
+    const paths = events.map((e) => pathTo(tx, e.receiptId).map((oc) => prove(oc.id, oc)));
     const out: AccordReceipt[] = [];
-    for (const e of events) {
-      const chain = pathTo(tx, e.receiptId);
-      // one proof at a time: the public archival endpoints rate-limit bursts
-      const path: LightClientProof[] = [];
-      for (const oc of chain) path.push(await prove(oc.id, oc));
-      out.push(await this.assemble(tx, e, path, head, producers, context));
-    }
+    for (const [i, e] of events.entries()) out.push(await this.assemble(tx, e, await Promise.all(paths[i]!), head, producers, context));
     return out;
   }
 
@@ -188,15 +296,42 @@ export class ReceiptBuilder {
     return out;
   }
 
-  /** The agreement's release and the job outputs it keeps in state, read once per call. */
+  /**
+   * The agreement's factory and release, which never change for an agreement: read once and kept for a while, so a
+   * recording of many transactions reads them once.
+   */
+  private release(agreement: string): Promise<{ factory: string; release: Release | null }> {
+    const now = Date.now();
+    const k = this.kept.get(agreement);
+    if (k && now - k.at <= CONTEXT_TTL_MS) return k.p;
+    const p = (async () => {
+      const view = await this.view<{ factory: string; release: number }>(agreement, "get_agreement");
+      return { factory: view.factory, release: await this.view<Release | null>(view.factory, "release", { version: view.release }) };
+    })();
+    this.kept.delete(agreement);
+    this.kept.set(agreement, { at: now, p });
+    while (this.kept.size > CONTEXT_MAX) this.kept.delete(this.kept.keys().next().value as string);
+    p.catch(() => { if (this.kept.get(agreement)?.p === p) this.kept.delete(agreement); });
+    return p;
+  }
+
+  /** The agreement's release and the job outputs it keeps in state; each job view is read at most once per call. */
   private async context(agreement: string) {
-    const view = await this.view<{ factory: string; release: number }>(agreement, "get_agreement");
-    const release = await this.view<Release | null>(view.factory, "release", { version: view.release });
+    const { factory, release } = await this.release(agreement);
+    const once = <T>(read: () => Promise<T>) => {
+      let p: Promise<T> | undefined;
+      return () => (p ??= read());
+    };
+    const observations = new Map<number, Promise<StoredObservation[]>>();
     return {
-      release: release ? { ...release, factory: view.factory } : null,
-      sealed: () => this.view<string | null>(agreement, "get_sealed_output"),
-      recipients: () => this.view<RecipientVersion[]>(agreement, "get_recipients"),
-      observations: (period: number) => this.view<StoredObservation[]>(agreement, "get_observations", { period }),
+      release: release ? { ...release, factory } : null,
+      sealed: once(() => this.view<string | null>(agreement, "get_sealed_output")),
+      recipients: once(() => this.view<RecipientVersion[]>(agreement, "get_recipients")),
+      observations: (period: number) => {
+        let p = observations.get(period);
+        if (!p) observations.set(period, (p = this.view<StoredObservation[]>(agreement, "get_observations", { period })));
+        return p;
+      },
     };
   }
 
@@ -236,7 +371,12 @@ export class ReceiptBuilder {
     const spec = specFor(ev.event);
     const t = tx.transaction;
     const delegate = delegateOf(t.actions);
-    const job = await this.jobOutput(ev.event, ev.data, ctx).catch(() => null);
+    // a job output the agreement does not keep is null; an RPC too busy to say fails the build instead, so a receipt
+    // is never built without a job output it has (built receipts are kept: see the app's receipt cache)
+    const job = await this.jobOutput(ev.event, ev.data, ctx).catch((e: unknown) => {
+      if (isRpcBusy(e)) throw e;
+      return null;
+    });
     const hdr = path[path.length - 1]!.block_header_lite;
     const record: ReceiptRecord = {
       schema: spec.schema,

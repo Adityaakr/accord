@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest"
 import a153 from "../public/blackbox/a153.accord-v2.testnet.recording.json?raw"
 import a6 from "../public/receipts/a6-negotiation.receipt.json?raw"
-import { checkRecordingFile, checkRecordingText, recordLive, recordingJson, type LiveProgress, type ReadEvents, type ReadNotary, type Readers } from "../src/lib/blackboxCheck"
+import { LIVE_REQUESTS, checkRecordingFile, checkRecordingText, recordLive, recordingJson, type LiveProgress, type ReadEvents, type ReadNotary, type Readers } from "../src/lib/blackboxCheck"
 import { NOTARIES, logSegment } from "@accord/sdk/blackbox"
 import { chainEntry, sealRecord, type LogEntry } from "../../../platform/packages/sdk/src/receiptlog"
 import { checkReceiptText } from "../src/lib/receiptCheck"
@@ -175,6 +175,52 @@ describe("a live recording", () => {
     const other = await checkRecordingText(selfHosted, withNotary(elsewhere))
     expect(other.ok && other.report.counts).toEqual({ pass: 0, fail: 0, not_checked: 2 })
     expect(other.ok && other.report.entries[0]!.checks.find((k) => k.name === "anchor")!.detail).toBe("needs a notary read: the slice names no notary (an app names one when it sets ACCORD_NOTARY and KEEPER_ACCOUNT), so no checkpoint of notary.accord-v2.testnet is read for it")
+  })
+
+  it("records a153's 25 transactions with LIVE_REQUESTS receipt requests in flight, the log alongside, entries arriving as each answers", async () => {
+    const whole = JSON.parse(a153) as { receipts: { binding_hash: string; record: { event: string; chain: { tx_hash: string; block_height: number } } }[] }
+    const byTx = new Map<string, typeof whole.receipts>()
+    for (const r of whole.receipts) byTx.set(r.record.chain.tx_hash, [...(byTx.get(r.record.chain.tx_hash) ?? []), r])
+    const txs = [...byTx.keys()]
+    expect(txs).toHaveLength(25)
+    const ag = BLACKBOX_EXAMPLE.agreement
+    let inFlight = 0, most = 0, logAsked = -1, receiptsAsked = 0, busyOnce = true
+    const seen: { done: number; entries: number }[] = []
+    const done = await recordLive(ag, "/app", (p) => seen.push({ done: p.done, entries: p.report.entries.length }), new AbortController().signal, async (url) => {
+      if (url.endsWith("/activity")) return { status: 200, body: { complete: true, capped: false, entries: whole.receipts.map((r, i) => ({ tx: r.record.chain.tx_hash, at: i, event: r.record.event })) }, retryAfter: null }
+      if (url.endsWith("/log")) { logAsked = receiptsAsked; return { status: 404, body: null, retryAfter: null } }
+      receiptsAsked++
+      inFlight++
+      most = Math.max(most, inFlight)
+      try {
+        await new Promise((r) => setTimeout(r, 2))
+        const tx = url.split("/").at(-1)!
+        // the app busy once: answered 503 with Retry-After, and asked again
+        if (busyOnce && tx === txs[3]) { busyOnce = false; return { status: 503, body: { error: "The network is busy, retrying shortly.", busy: true }, retryAfter: 0.001 } }
+        const list = byTx.get(tx)!
+        return { status: 200, body: list.length === 1 ? list[0] : { schema: "accord.receipts.v1", receipts: list }, retryAfter: null }
+      } finally {
+        inFlight--
+      }
+    }, () => "2026-12-14T00:00:00.000Z")
+    expect(most).toBe(LIVE_REQUESTS)
+    expect(LIVE_REQUESTS).toBeGreaterThan(2)
+    // the log slice was asked before any receipt answered, not after them all
+    expect(logAsked).toBeLessThanOrEqual(LIVE_REQUESTS)
+    expect(done.total).toBe(25)
+    expect(done.recording.gaps).toEqual([{ what: "receipt log", reason: "this app does not serve the receipt log's slice yet" }])
+    expect(done.report.counts).toEqual({ pass: 33, fail: 0, not_checked: 0 })
+    // entries arrived one transaction at a time, never all at the end
+    const progress = seen.filter((p) => p.done > 0)
+    const counts = progress.map((p) => p.done)
+    expect(counts).toEqual([...counts].sort((x, y) => x - y))
+    expect([...new Set(counts)]).toEqual(Array.from({ length: 25 }, (_, i) => i + 1))
+    expect(progress[0]!.entries).toBeGreaterThan(0)
+    expect(progress[0]!.entries).toBeLessThan(33)
+    // the exported file holds the receipts in chain order, the same set the served file holds
+    const heights = done.recording.receipts.map((r) => r.record.chain.block_height)
+    expect(heights).toEqual([...heights].sort((x, y) => x - y))
+    expect(new Set(done.recording.receipts.map((r) => r.binding_hash))).toEqual(new Set(whole.receipts.map((r) => r.binding_hash)))
   })
 
   it("says why when the app does not know the agreement", async () => {

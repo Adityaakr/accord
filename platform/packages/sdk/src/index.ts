@@ -22,6 +22,7 @@ export * from "./nearproof.js";
 export * from "./eip191.js";
 export * from "./receipt.js";
 export * from "./receiptbuild.js";
+export * from "./pacedrpc.js";
 export * from "./pq.js";
 export * from "./nep413.js";
 export * from "./receiptlog.js";

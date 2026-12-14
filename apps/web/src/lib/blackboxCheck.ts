@@ -54,6 +54,9 @@ export async function checkRecordingFile(file: Blob, agreement: string, readers:
 /** The recording as a file to download: exactly what was checked. */
 export const recordingJson = (r: Recording): string => `${JSON.stringify(r)}\n`
 
+/** Receipt requests a live recording has in flight at once. */
+export const LIVE_REQUESTS = 6
+
 export interface LiveProgress {
   /** Transactions read so far, of all the agreement's transactions with an Accord event. */
   done: number
@@ -191,27 +194,29 @@ export async function recordLive(agreement: string, app: string, onProgress: (p:
   total = txs.length
   if (a && a.complete === false) recording.gaps.push({ what: "older events", reason: "the transactions API had not returned the agreement's whole history when this was recorded" })
 
-  // the receipt log's slice first: one request, and it shows the agent's records while the receipts arrive
-  const log = await getPatiently(get, `${base}/api/blackbox/${id}/log`, signal)
-  if (log.status === 200) {
-    const b = log.body as { segment?: LogSegment | null; gap?: string | null } | null
-    if (b?.segment) {
-      // the checkpoints are read from the notary contract on NEAR, replacing the ones in the app's answer
-      let seg = b.segment
-      const read = await notaryRead(recording.subject.network, seg, notary, signal)
-      if ("notary" in read) seg = withCheckpoints(seg, read.notary, read.notary.checkpoints)
-      else recording.gaps.push({ what: "notary checkpoints", reason: `not read: ${read.unread}; the checkpoints in the file are the app's and no check takes them` })
-      recording.log = seg
-      const s = checkLogSegment(seg, recording.subject, read)
-      logEntries = s.entries
-      logSummary = s.summary
-      logProblems = s.problems
+  // the receipt log's slice alongside the receipts: one request, and its records show while the receipts arrive
+  const logPart = async () => {
+    const log = await getPatiently(get, `${base}/api/blackbox/${id}/log`, signal)
+    if (log.status === 200) {
+      const b = log.body as { segment?: LogSegment | null; gap?: string | null } | null
+      if (b?.segment) {
+        // the checkpoints are read from the notary contract on NEAR, replacing the ones in the app's answer
+        let seg = b.segment
+        const read = await notaryRead(recording.subject.network, seg, notary, signal)
+        if ("notary" in read) seg = withCheckpoints(seg, read.notary, read.notary.checkpoints)
+        else recording.gaps.push({ what: "notary checkpoints", reason: `not read: ${read.unread}; the checkpoints in the file are the app's and no check takes them` })
+        recording.log = seg
+        const s = checkLogSegment(seg, recording.subject, read)
+        logEntries = s.entries
+        logSummary = s.summary
+        logProblems = s.problems
+      }
+      if (b?.gap) recording.gaps.push({ what: "receipt log", reason: b.gap })
+    } else {
+      recording.gaps.push({ what: "receipt log", reason: log.status === 404 ? "this app does not serve the receipt log's slice yet" : `the app answered ${log.status || "nothing"}${errorOf(log.body) ? `: ${errorOf(log.body)}` : ""}` })
     }
-    if (b?.gap) recording.gaps.push({ what: "receipt log", reason: b.gap })
-  } else {
-    recording.gaps.push({ what: "receipt log", reason: log.status === 404 ? "this app does not serve the receipt log's slice yet" : `the app answered ${log.status || "nothing"}${errorOf(log.body) ? `: ${errorOf(log.body)}` : ""}` })
+    emit()
   }
-  emit()
 
   let next = 0
   const worker = async () => {
@@ -233,8 +238,10 @@ export async function recordLive(agreement: string, app: string, onProgress: (p:
       emit()
     }
   }
-  // two at a time: the app builds each receipt from an archival RPC that rate-limits keyless callers
-  await Promise.all([worker(), worker()])
+  // LIVE_REQUESTS at a time: the app answers a kept receipt at once and paces its own RPC calls for the rest (each
+  // source capped, the rate-limited archive asked only for what the regular RPCs no longer keep)
+  emit()
+  await Promise.all([logPart(), ...Array.from({ length: Math.min(LIVE_REQUESTS, Math.max(1, txs.length)) }, worker)])
   // receipts in chain order, so the exported file reads like the CLI's
   recording.receipts.sort((x, y) => (x.record?.chain?.block_height ?? 0) - (y.record?.chain?.block_height ?? 0))
   complete = completeness([...checked.values()], events, eventsUnread)
