@@ -12,7 +12,7 @@ You let an AI agent negotiate or pay for you. Afterwards, how do you know what i
 
 Deal [a153.accord-v2.testnet](https://testnet.nearblocks.io/address/a153.accord-v2.testnet) A real "Try a deal" room on NEAR testnet, 13 Dec 2026: 33 steps from opening to settlement.
 
-Edited or reordered? All 33 steps checked. None was edited or reordered. 33 entries · 33 pass · 0 fail · 0 not checked Missing steps? Could not check here whether on-chain steps are missing: the deal's list of on-chain steps could not be read. completeness: not checked
+Edited or reordered? All 33 steps checked. None was edited or reordered. 33 entries · 33 pass · 0 fail · 0 not checked
 
 - 01 Room created 17:31:14 UTC [tx](https://testnet.nearblocks.io/txns/8meZp8cuGf4pu9HQCEA19HUntQdvz7PP1E52fiLv2dwN) checked
 

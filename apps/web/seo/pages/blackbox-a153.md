@@ -10,8 +10,6 @@ Source the recording this site serves, built from testnet on 13 Dec 2026
 
 Edited or reordered? All 33 steps checked. None was edited or reordered. 33 entries · 33 pass · 0 fail · 0 not checked
 
-Missing steps? Could not check here whether on-chain steps are missing: the deal's list of on-chain steps could not be read. completeness: not checked · needs a chain read: a153.accord-v2.testnet's events could not be read (the app answered 404), so a receipt left out of the file is not caught
-
 [Check the file on /verify](/verify#receipt)
 
 Timeline · every step, on chain and off chain, in order (UTC) 33 steps

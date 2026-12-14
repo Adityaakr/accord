@@ -8,7 +8,7 @@ import { CopyButton } from "../components/CopyButton"
 import { LINKS } from "../content/links"
 import { BLACKBOX_DOC, BLACKBOX_EXAMPLE } from "../content/blackbox"
 import { usePageMeta } from "../lib/meta"
-import { accountUrl, blockUrl, clock, countsLine, day, entryDetail, entryLabel, isAccountId, isRed, PLAIN_STATUS, plainCompleteness, plainVerdict, recordingPath, txUrl } from "../lib/blackboxView"
+import { accountUrl, blockUrl, clock, countsLine, day, entryDetail, entryLabel, isAccountId, isRed, PLAIN_STATUS, plainCompleteness, plainVerdict, recordingPath, txUrl, verdictTone } from "../lib/blackboxView"
 import type { FileResult, LiveProgress, Recording } from "../lib/blackboxCheck"
 import { BadgeBlock } from "../components/BlackboxBadge"
 import tl from "../styles/Timeline.module.css"
@@ -131,7 +131,7 @@ function Header({ state, agreement, onRecord, onFile }: { state: State; agreemen
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     })
   }
-  const verdictClass = report.counts.fail ? tl.bad : report.counts.not_checked || report.unsigned ? tl.weak : tl.ok
+  const verdictClass = tl[verdictTone(report)]
   return (
     <>
       <div className={tl.head}>
@@ -145,7 +145,7 @@ function Header({ state, agreement, onRecord, onFile }: { state: State; agreemen
           <span className={`mono ${styles.techLine}`} title="The tamper check, as the CLI prints it">{report.entries.length} entries · {countsLine(report.counts)}{report.unsigned ? ` · ${report.unsigned} unsigned, so partly checked` : ""}{state.phase === "recording" ? " · so far" : ""}</span>
         </span>
       </div>
-      <div className={tl.head}>
+      <div className={tl.head} data-seo-skip>
         <span className={tl.headLabel} title="The completeness check">Missing steps?</span>
         <span className={styles.plainVerdict} aria-live="polite">
           <span className={`${styles.plainLine} ${report.completeness.status === "pass" ? tl.ok : report.completeness.status === "fail" ? tl.bad : tl.weak}`}>{plainCompleteness(report.completeness.status)}</span>

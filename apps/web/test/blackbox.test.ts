@@ -9,7 +9,7 @@ import { NOTARIES, logSegment } from "@accord/sdk/blackbox"
 import { chainEntry, sealRecord, type LogEntry } from "../../../platform/packages/sdk/src/receiptlog"
 import { checkReceiptText } from "../src/lib/receiptCheck"
 import { badgeMarkdown, badgeOrigin, badgeSnippet, BLACKBOX_EXAMPLE, EXAMPLE_ROWS } from "../src/content/blackbox"
-import { countsLine, entryLabel, PLAIN_STATUS, plainCompleteness, plainVerdict } from "../src/lib/blackboxView"
+import { countsLine, entryLabel, PLAIN_STATUS, plainCompleteness, plainVerdict, verdictTone } from "../src/lib/blackboxView"
 
 const offlineNotary: ReadNotary = async () => { throw new Error("no network in tests") }
 const offlineEvents: ReadEvents = async () => { throw new Error("no network in tests") }
@@ -199,7 +199,7 @@ describe("the badge", () => {
 })
 
 describe("the plain words the pages show", () => {
-  const counts = (pass: number, fail: number, not_checked: number) => ({ entries: Array(pass + fail + not_checked).fill(0), counts: { pass, fail, not_checked } })
+  const counts = (pass: number, fail: number, not_checked: number) => ({ entries: Array(pass + fail + not_checked).fill(0), counts: { pass, fail, not_checked }, problems: [] as string[] })
 
   it("say all checked only when every entry passes", () => {
     expect(plainVerdict(counts(33, 0, 0))).toBe("All 33 steps checked. None was edited or reordered.")
@@ -221,5 +221,26 @@ describe("the plain words the pages show", () => {
   it("read the served recording as all checked", () => {
     if (!served.ok) throw new Error(served.error)
     expect(plainVerdict(served.report)).toBe("All 33 steps checked. None was edited or reordered.")
+    expect(verdictTone(served.report)).toBe("ok")
+  })
+
+  it("never read all checked when the file holds the same receipt twice, though every entry passes", async () => {
+    const file = JSON.parse(a153) as { receipts: unknown[] }
+    const twice = await checkRecordingText(JSON.stringify({ ...file, receipts: [...file.receipts, file.receipts[0]] }), offline)
+    if (!twice.ok) throw new Error(twice.error)
+    expect(twice.report.counts.fail).toBe(0)
+    expect(twice.report.problems.length).toBeGreaterThan(0)
+    expect(plainVerdict(twice.report)).not.toMatch(/All|None was/)
+    expect(plainVerdict(twice.report)).toMatch(/does not pass/)
+    expect(verdictTone(twice.report)).toBe("bad")
+  })
+
+  it("never read all checked when there are no steps", async () => {
+    const none = await checkRecordingText(JSON.stringify({ ...JSON.parse(a153), receipts: [], log: null }), offline)
+    if (!none.ok) throw new Error(none.error)
+    expect(none.report.entries).toHaveLength(0)
+    expect(plainVerdict(none.report)).not.toMatch(/All|None was/)
+    expect(plainVerdict(counts(0, 0, 0), true)).not.toMatch(/All|None was/)
+    expect(verdictTone(none.report)).toBe("weak")
   })
 })

@@ -4,7 +4,7 @@ import type { BlackboxReport, BlackboxStatus } from "@accord/sdk/blackbox"
 import { Arrow } from "./Arrow"
 import { BLACKBOX_EXAMPLE, EXAMPLE_ROWS } from "../content/blackbox"
 import { acct, tx } from "../content/testnet"
-import { countsLine, PLAIN_STATUS, plainCompleteness, plainVerdict, recordingPath } from "../lib/blackboxView"
+import { countsLine, PLAIN_STATUS, plainCompleteness, plainVerdict, recordingPath, verdictTone } from "../lib/blackboxView"
 import styles from "./BlackboxShowcase.module.css"
 
 /* The /blackbox landing page's product showcase: a live embed of a real recording, not a picture of one. When it
@@ -88,12 +88,12 @@ export function BlackboxShowcase() {
         <div className={styles.verdict}>
           <div className={styles.verdictRow}>
             <span className={styles.label}>Edited or reordered?</span>
-            <span className={`${styles.verdictText} ${!report ? styles.weak : report.counts.fail ? styles.bad : report.counts.not_checked ? styles.weak : styles.ok}`} aria-live="polite">
+            <span className={`${styles.verdictText} ${report ? styles[verdictTone(report)] : styles.weak}`} aria-live="polite">
               {report ? plainVerdict(report) : check.state === "failed" ? "The recording could not be checked here." : "Checking every step in this browser."}
             </span>
             {report ? <span className={`mono ${styles.tech}`} title="The technical result, as the CLI prints it">{report.entries.length} entries · {countsLine(report.counts)}</span> : null}
           </div>
-          <div className={styles.verdictRow}>
+          <div className={styles.verdictRow} data-seo-skip>
             <span className={styles.label}>Missing steps?</span>
             <span className={`${styles.verdictText} ${report ? TONE[report.completeness.status] : styles.weak}`}>
               {report ? plainCompleteness(report.completeness.status) : "Compares the file with the deal's on-chain steps."}
