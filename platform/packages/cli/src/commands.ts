@@ -759,7 +759,7 @@ const blackbox: Handler = async (ctx) => {
   await ctx.deps.writeNewFile!(outPath, `${toJson(recording)}\n`);
   ctx.out.block([
     header("blackbox build", id),
-    line("wrote", `${outPath} · ${receipts.length} on-chain ${receipts.length === 1 ? "receipt" : "receipts"} · ${log ? `${log.entries.length} log ${log.entries.length === 1 ? "record" : "records"} (entries ${log.from}..${log.from + log.links.length - 1})` : "no log records"}`),
+    line("wrote", `${outPath} · ${receipts.length} on-chain ${receipts.length === 1 ? "receipt" : "receipts"} · ${log ? `${log.entries.length} log ${log.entries.length === 1 ? "record" : "records"} (entries ${log.from}..${log.from + log.links.length - 1}${log.entries.length < log.links.length ? `, ${log.links.length - log.entries.length} link only` : ""})` : "no log records"}`),
     ...gaps.map((g) => line("gap", `${g.what}: ${g.reason}`)),
     line("check", `${r.counts.pass} pass · ${r.counts.fail} fail · ${r.counts.not_checked} not checked (accord blackbox verify ${outPath})`),
   ], { agreement: id, out: outPath, receipts: receipts.length, log: log ? log.entries.length : 0, gaps, counts: r.counts });

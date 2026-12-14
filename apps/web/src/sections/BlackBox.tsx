@@ -98,7 +98,7 @@ export function BlackBox() {
           <Link to="/verify" className={styles.footLink}>Verify an agreement<Arrow /></Link>
         </p>
         <p className={styles.limits}>
-          A pass proves each event is in a NEAR block approved by the producers its receipt names, and each agent record is unchanged since it was sealed. An edited or reordered record fails; a left-out on-chain receipt is caught only by comparing the file with the chain's events, and a left-out log record is not caught. It does not prove a service sealed everything it did. Agent records are anchored by checkpoints on <span className="mono">notary.accord-v2.testnet</span>; one sealed after the newest checkpoint reads not checked until the next.
+          A pass proves each event is in a NEAR block approved by the producers its receipt names, and each agent record is unchanged since it was sealed. An edited or reordered record fails; a left-out on-chain receipt is caught only by comparing the file with the chain's events, and a left-out log record only inside a log slice whose every entry has its record. It does not prove a service sealed everything it did. Agent records are anchored by checkpoints on <span className="mono">notary.accord-v2.testnet</span>; one sealed after the newest checkpoint reads not checked until the next.
         </p>
         <Link to="/blackbox/app#badge" className={styles.badge} aria-label="Show the Black Box badge on your site">
           <img src={BADGE_PATH} alt={BADGE_ALT} width={214} height={28} loading="lazy" />

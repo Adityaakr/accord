@@ -207,9 +207,10 @@ export function receiptLogStore(b: ReceiptLogBackend) {
      * record about the agreement (`data.agreement` or the actor's account), each service's configuration in force when
      * the first of them was sealed and every change after it, the links of every entry from the first included one to
      * the first checkpoint at or after the agreement's last record (the log's head when no checkpoint reaches that
-     * far yet), and the checkpoints. Null when the log holds nothing about the agreement. When the configuration in
-     * force reaches further back than `maxLinks` entries, the slice starts at the agreement's first record instead
-     * and `gap` says so.
+     * far yet), and the checkpoints. Every other entry in that range (another agreement's record, an org's, a tender
+     * draft's) is served as its link only, never its body. Null when the log holds nothing about the agreement. When
+     * the configuration in force reaches further back than `maxLinks` entries, the slice starts at the agreement's
+     * first record instead and `gap` says so.
      */
     async segmentFor(agreement: string, o: { log?: string; maxLinks?: number } = {}): Promise<{ segment: LogSegment | null; gap: string | null }> {
       const log = o.log ?? OPS_LOG, maxLinks = o.maxLinks ?? 50_000;

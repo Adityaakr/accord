@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { KeyPair } from "near-api-js";
 import {
   BLACKBOX_SCHEMA, NOTARIES, activityEvents, formatRecording, logSegment, parseNotaryPair, readNotaryFor, recordingSummary, verifyRecording as verifyWith, withCheckpoints,
-  type BlackboxOptions, type Recording,
+  type BlackboxOptions, type LogSegment, type Recording,
 } from "../src/blackbox.js";
 import { chainEntry, sealRecord, type ActionRecord, type ChangeRecord, type LogEntry, type LogRecord } from "../src/receiptlog.js";
 import { receiptKey } from "../src/receiptkey.js";
@@ -114,10 +114,10 @@ describe("verifyRecording", () => {
     };
     const f = recording();
     const none = await readNotaryFor(f.log!, "testnet", chainRead);
-    expect(none).toEqual({ unread: "this log is not the one notary.accord-v2.testnet checkpoints: the slice names no notary" });
+    expect(none).toEqual({ unread: "the slice names no notary (an app names one when it sets ACCORD_NOTARY and KEEPER_ACCOUNT), so no checkpoint of notary.accord-v2.testnet is read for it" });
     const r = verifyRecording(f, none);
     expect(r.counts).toEqual({ pass: 1, fail: 0, not_checked: 3 });
-    expect(r.entries.find((e) => e.source === "log")!.checks.find((c) => c.name === "anchor")!.detail).toBe("needs a notary read: this log is not the one notary.accord-v2.testnet checkpoints: the slice names no notary");
+    expect(r.entries.find((e) => e.source === "log")!.checks.find((c) => c.name === "anchor")!.detail).toBe("needs a notary read: the slice names no notary (an app names one when it sets ACCORD_NOTARY and KEEPER_ACCOUNT), so no checkpoint of notary.accord-v2.testnet is read for it");
 
     // a self-hosted notary: not checked unless the verifier pins its pair, then read and passed, naming both
     const own = { ...f, log: { ...f.log!, notary: { contract: "notary.self.testnet", account: "keeper.self.testnet" } } };
@@ -265,6 +265,43 @@ describe("verifyRecording", () => {
     f.subject.agreement = "a7.accord-v2.testnet";
     f.log = null;
     expect(verifyRecording(f).entries[0]!.reason).toMatch(/^subject/);
+  });
+
+  it("log completeness: pass when every link of the slice has its record in the file; link-only entries read not checked, never fail", () => {
+    const links = verifyRecording(recording(), notaryRead({ seq: 5, head: log[5]!.entry_hash }));
+    expect(links.log!.complete).toEqual({ status: "not checked", detail: "2 of the slice's 5 entries (1..5) are link only: the app serves them as not this agreement's records and never their bodies, so the chain and anchor are checked across them but a record about the agreement among them would not be caught" });
+    expect(links.unchecked).toContain(`log completeness: not checked: ${links.log!.complete.detail}`);
+    expect(links.status).toBe("pass"); // link-only entries keep their chain and anchor: the recording still passes
+    expect(formatRecording(links)).toContain(`  log-complete not checked · ${links.log!.complete.detail}`);
+    // another room's records carry no body: nothing of a7's is in the file
+    expect(JSON.stringify(recording().log)).not.toContain("a7.accord-v2.testnet");
+    // a slice whose every entry is the agreement's or the configuration's has nothing link only
+    const own = chain([config, intent(A6, 1), intent(A6, 2)]);
+    const f = recording();
+    f.log = logSegment(clone(own), () => true, []);
+    const whole = verifyRecording(f, { notary: { contract: "notary.accord-v2.testnet", account: "accord-keeper.testnet", checkpoints: [{ log: "accord-ops", seq: 2, head: own[2]!.entry_hash }] } });
+    expect(whole.log!.complete).toEqual({ status: "pass", detail: "every entry 0..2 of accord-ops has its record in the file: 2 about the agreement, 1 configuration" });
+    expect(whole.unchecked).toContain("log completeness covers entries 0..2 only: a log record about the agreement sealed before entry 0 or after 2 is outside the slice and is not caught");
+    expect(formatRecording(whole)).toContain("  log-complete pass · every entry 0..2 of accord-ops has its record in the file: 2 about the agreement, 1 configuration");
+    // a record about the agreement dropped from the file leaves its link uncovered
+    f.log!.entries = f.log!.entries.filter((x) => x.seq !== 1);
+    expect(verifyRecording(f).log!.complete).toMatchObject({ status: "not checked", detail: expect.stringMatching(/^1 of the slice's 3 entries \(0\.\.2\) are link only/) });
+  });
+
+  it("a154's real slice, as the hosted app served it on 14 Dec 2026: 11 records, every link carried, anchored at 11", () => {
+    const served = JSON.parse(readFileSync(new URL("./fixtures/a154-blackbox-log.json", import.meta.url), "utf8")) as { segment: LogSegment };
+    const seg = served.segment;
+    // the two checkpoints the notary holds for accord-ops (read from notary.accord-v2.testnet on 14 Dec 2026, the same
+    // two the app lists), taken here as the verifier's own notary read
+    const read: BlackboxOptions = { notary: { ...NOTARIES.testnet!, checkpoints: seg.checkpoints } };
+    const f: Recording = { schema: BLACKBOX_SCHEMA, subject: { agreement: "a154.accord-v2.testnet", network: "testnet" }, recorded_at: "2026-12-14T00:00:00.000Z", receipts: [], log: seg, gaps: [] };
+    const r = verifyWith(f, read);
+    expect(r.problems).toEqual([]);
+    expect(r.counts).toEqual({ pass: 11, fail: 0, not_checked: 0 });
+    expect(r.unsigned).toBe(11); // the hosted services sign nothing yet
+    expect(r.log).toMatchObject({ from: 1, head_seq: 11, anchored: { seq: 11, tx: "BKgs1zr9oT2WiwhsFvMFwqudxufCJTLSa5ZFCZaKcM2h" } });
+    expect(r.log!.complete).toEqual({ status: "pass", detail: "every entry 1..11 of accord-ops has its record in the file: 8 about the agreement, 3 configuration" });
+    expect(r.entries.filter((e) => e.what === "agent.outcome").map((e) => (e.record as ActionRecord).data.outcome)).toEqual(["sent", "sent", "refused", "sent"]);
   });
 
   it("never throws on a malformed file", () => {

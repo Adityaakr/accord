@@ -87,7 +87,7 @@ export function BlackboxRecording() {
 
   return (
     <div className={vs.page}>
-      <PageHero centered pill="Black Box" title="Replay the recording." lead="Every step in this deal, in order, each checked in this browser. Green is checked, red failed, grey could not be checked here, and a result is never upgraded. An edited or reordered step fails; a step left out of the file is caught only if it happened on chain, by comparing the file with the deal's on-chain steps." />
+      <PageHero centered pill="Black Box" title="Replay the recording." lead="Every step in this deal, in order, each checked in this browser. Green is checked, red failed, grey could not be checked here, and a result is never upgraded. An edited or reordered step fails; a step left out of the file is caught if it happened on chain, by comparing the file with the deal's on-chain steps, or if it is an agent record inside a log slice whose every entry has its record." />
       <section className={`section ${vs.main}`}>
         <div className={tl.column}>
           <div className={tl.head}>

@@ -62,7 +62,7 @@ describe("accord blackbox", () => {
     expect(b.code).toBe(0);
     expect(b.urls).toEqual([`https://app.example/app/api/blackbox/${AG}/log`]);
     expect(b.stdout).toContain(`wrote     rec.json · ${receipts.length} on-chain receipt`);
-    expect(b.stdout).toContain("2 log records (entries 0..2)");
+    expect(b.stdout).toContain("2 log records (entries 0..2, 1 link only)");
     expect(b.stdout).toContain("gap       notary checkpoints: not read: notary.accord-v2.testnet could not be read from NEAR testnet (reading the notary needs the network)");
     const v = await cli(["blackbox", "verify", "rec.json", ...TRUST], { files: b.files });
     expect(v.code).toBe(0);
@@ -102,11 +102,11 @@ describe("accord blackbox", () => {
     const own = { ...segment, notary: undefined };
     const hosted: Deps["readCheckpoints"] = async (contract, _account, log) => [{ log, seq: 1, head: "c".repeat(64), contract }];
     const b = await cli(["blackbox", "build", "--agreement", AG, "--out", "rec.json", "--app", "http://localhost:3000/app", ...TRUST], { log: { status: 200, body: { agreement: AG, segment: own, gap: null } }, notary: hosted });
-    expect(b.stdout).toContain("gap       notary checkpoints: not read: this log is not the one notary.accord-v2.testnet checkpoints: the slice names no notary");
+    expect(b.stdout).toContain("gap       notary checkpoints: not read: the slice names no notary (an app names one when it sets ACCORD_NOTARY and KEEPER_ACCOUNT), so no checkpoint of notary.accord-v2.testnet is read for it");
     const v = await cli(["blackbox", "verify", "rec.json", ...TRUST], { files: b.files, notary: hosted });
     expect(v.code).toBe(0);
     expect(v.stdout.split("\n").at(-1)).toBe(`blackbox: ok · ${receipts.length + 2} entries · ${receipts.length} pass · 0 fail · 2 not checked`);
-    expect(v.stdout).toMatch(/anchor {6}not checked {1}needs a notary read: this log is not the one notary.accord-v2.testnet checkpoints/);
+    expect(v.stdout).toMatch(/anchor {6}not checked {1}needs a notary read: the slice names no notary \(an app names one when it sets ACCORD_NOTARY and KEEPER_ACCOUNT\)/);
   });
 
   it("a self-hosted notary pair anchors only when the verifier pins it with --trust-notary", async () => {

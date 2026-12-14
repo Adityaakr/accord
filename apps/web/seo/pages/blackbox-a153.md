@@ -2,7 +2,7 @@ Black Box
 
 # Replay the recording.
 
-Every step in this deal, in order, each checked in this browser. Green is checked, red failed, grey could not be checked here, and a result is never upgraded. An edited or reordered step fails; a step left out of the file is caught only if it happened on chain, by comparing the file with the deal's on-chain steps.
+Every step in this deal, in order, each checked in this browser. Green is checked, red failed, grey could not be checked here, and a result is never upgraded. An edited or reordered step fails; a step left out of the file is caught if it happened on chain, by comparing the file with the deal's on-chain steps, or if it is an agent record inside a log slice whose every entry has its record.
 
 Agreement [a153.accord-v2.testnet](https://testnet.nearblocks.io/address/a153.accord-v2.testnet)
 
