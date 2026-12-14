@@ -1,7 +1,10 @@
 // /api/blackbox/<agreement>/log: an id that is not one of this app's agreements is a 400 before the store is read; a
 // store that cannot be read is a 503; an agreement the log knows nothing about says why instead of an empty slice.
-import { describe, expect, it } from "vitest";
-import type { LogSegment } from "@accord/sdk";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { verifyRecording, type LogSegment, type Recording } from "@accord/sdk";
 import { blackboxLogResponse, notaryFrom, type SegmentFor } from "../src/server/blackboxroute";
 
 const AG = "a6.accord-v2.testnet";
@@ -35,5 +38,39 @@ describe("/api/blackbox/<agreement>/log", () => {
     const r = await blackboxLogResponse(AG, isAgreement, async () => { throw new Error("db down"); });
     expect(r.status).toBe(503);
     expect(r.headers.get("retry-after")).toBe("10");
+  });
+
+  it("serves the store's slice end to end: a verifier sees every record of its range and reads log completeness as pass", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "accord-blackbox-route-"));
+    delete process.env.DATABASE_URL;
+    delete process.env.ACCORD_RECEIPT_KEY;
+    process.env.ACCORD_STORE_FILE = path.join(dir, "store.json");
+    vi.resetModules();
+    try {
+      const store = await import("@accord/store");
+      await store.receipts.sealConfig("service:agent#config", "params", { planner: "literal" }, { service: "agent" });
+      const first = await store.agentActions.begin({ agreement: AG, trigger: "auto", instruction: "pay item 1", intent: { item: 1, amount: "5", recipient: "r.testnet" } });
+      const other = await store.agentActions.begin({ agreement: "a7.accord-v2.testnet", trigger: "auto", instruction: "pay item 1", intent: { item: 1, amount: "5", recipient: "r.testnet" } });
+      await store.agentActions.finish(other, { outcome: "sent", tx_hash: "TX7" });
+      await store.agentActions.finish(first, { outcome: "refused", code: "ERR_PAYEE_MISMATCH", tx_hash: "TX6" });
+      const head = (await store.receipts.head())!;
+      await store.receipts.recordCheckpoint({ log: head.log, seq: head.seq, head: head.entry_hash, contract: "notary.accord-v2.testnet", tx: "TXC" });
+      const notary = { contract: "notary.accord-v2.testnet", account: "accord-keeper.testnet" };
+
+      const r = await blackboxLogResponse(AG, isAgreement, (a) => store.receipts.segmentFor(a), notary);
+      expect(r.status).toBe(200);
+      const body = await r.json() as { segment: LogSegment; gap: string | null };
+      expect(body.gap).toBeNull();
+      expect(body.segment.entries.map((e) => e.seq)).toEqual([0, 1, 4]);
+      expect(body.segment.rest!.map((e) => e.seq)).toEqual([2, 3]);
+      const rec: Recording = { schema: "accord.blackbox.v1", subject: { agreement: AG, network: "testnet" }, recorded_at: "", receipts: [], log: body.segment, gaps: [] };
+      const report = verifyRecording(rec, { notary: { ...notary, checkpoints: body.segment.checkpoints } });
+      expect(report.problems).toEqual([]);
+      expect(report.counts).toEqual({ pass: 3, fail: 0, not_checked: 0 });
+      expect(report.log!.complete).toEqual({ status: "pass", detail: "every entry 0..4 of accord-ops has its record in the file: 2 about the agreement, 1 configuration, 2 about neither" });
+    } finally {
+      delete process.env.ACCORD_STORE_FILE;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

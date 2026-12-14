@@ -62,7 +62,7 @@ describe("accord blackbox", () => {
     expect(b.code).toBe(0);
     expect(b.urls).toEqual([`https://app.example/app/api/blackbox/${AG}/log`]);
     expect(b.stdout).toContain(`wrote     rec.json · ${receipts.length} on-chain receipt`);
-    expect(b.stdout).toContain("2 log records (entries 0..2)");
+    expect(b.stdout).toContain("2 log records (entries 0..2, the others as links only)");
     expect(b.stdout).toContain("gap       notary checkpoints: not read: notary.accord-v2.testnet could not be read from NEAR testnet (reading the notary needs the network)");
     const v = await cli(["blackbox", "verify", "rec.json", ...TRUST], { files: b.files });
     expect(v.code).toBe(0);

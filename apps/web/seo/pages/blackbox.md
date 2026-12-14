@@ -112,7 +112,7 @@ What a pass proves
 
 - 02 Each agent record hashes to the binding hash its log entry holds, and the entries chain to a head the notary holds on NEAR: an edited or reordered record the file holds fails, even one re-sealed and re-chained, once a checkpoint read from the notary covers it.
 
-- 03 A left-out record is caught only by the completeness check: it reads the agreement's on-chain events and names each one without a receipt in the file as missing. Offline it reads not checked, and a left-out log record is not caught.
+- 03 A left-out record is caught by the completeness checks: the agreement's on-chain events are read and each one without a receipt in the file is named as missing, and every entry of the log slice must have its record in the file, so a log record left out between the slice's first and last entries is caught. Offline the on-chain check reads not checked, and a log record outside the slice is not caught.
 
 - 04 Every check runs in your browser, or with the CLI: no account, no key, nothing uploaded. The only reads are the notary's checkpoints, a view call to NEAR, and the agreement's event list from the app.
 
@@ -120,7 +120,7 @@ What it does not prove
 
 - 01 That the head is NEAR's own: compare its block hash with any NEAR node or explorer, or pin it with --trust-head.
 
-- 02 That the file holds every record: whoever made it chose which receipts and log records to include, and only a record it holds can fail. The completeness check catches a left-out on-chain receipt when it can read the chain; nothing catches a left-out log record.
+- 02 That the file holds every record: whoever made it chose which receipts and log records to include, and only a record it holds can fail. The completeness checks catch a left-out on-chain receipt when they can read the chain, and a left-out log record only inside the log slice's range.
 
 - 03 That a service sealed everything it did, or ran the configuration it sealed. The log proves only that what was sealed has not changed since.
 

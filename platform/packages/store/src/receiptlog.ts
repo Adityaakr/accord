@@ -8,7 +8,7 @@
 // `sending`) and `inbox_messages` (a processed message is never changed again).
 
 import {
-  LOG_GENESIS, OPS_LOG, chainEntry, configChange, logSegment, receiptKey, recordingRole, sealRecord, verifyChain,
+  LOG_GENESIS, MAX_BLACKBOX_LOG_ENTRIES, OPS_LOG, chainEntry, configChange, logSegment, receiptKey, recordingRole, sealRecord, verifyChain,
   type Actor, type ChainReport, type ChangeKind, type ChangeRecord, type LogCheckpoint, type LogEntry, type LogRecord,
   type LogSegment, type ReceiptKey, type VerifyChainOptions,
 } from "@accord/sdk";
@@ -207,9 +207,12 @@ export function receiptLogStore(b: ReceiptLogBackend) {
      * record about the agreement (`data.agreement` or the actor's account), each service's configuration in force when
      * the first of them was sealed and every change after it, the links of every entry from the first included one to
      * the first checkpoint at or after the agreement's last record (the log's head when no checkpoint reaches that
-     * far yet), and the checkpoints. Null when the log holds nothing about the agreement. When the configuration in
-     * force reaches further back than `maxLinks` entries, the slice starts at the agreement's first record instead
-     * and `gap` says so.
+     * far yet), and the checkpoints. Every other entry in that range is carried in full as `rest` (records hold
+     * hashes, account ids and outcomes, never a secret: INTERFACES.md 15a), so a checker sees that no record about the
+     * agreement was left out of the range; past `MAX_BLACKBOX_LOG_ENTRIES` entries they are carried as links only and
+     * `gap` says log completeness cannot be checked. Null when the log holds nothing about the agreement. When the
+     * configuration in force reaches further back than `maxLinks` entries, the slice starts at the agreement's first
+     * record instead and `gap` says so.
      */
     async segmentFor(agreement: string, o: { log?: string; maxLinks?: number } = {}): Promise<{ segment: LogSegment | null; gap: string | null }> {
       const log = o.log ?? OPS_LOG, maxLinks = o.maxLinks ?? 50_000;
@@ -270,7 +273,12 @@ export function receiptLogStore(b: ReceiptLogBackend) {
       }
       for (const s of atStart.values()) keep.add(s);
       const prev = from === 0 ? LOG_GENESIS : before[0]?.entry_hash;
-      return { segment: logSegment(entries, (e) => keep.has(e.seq), cps, prev), gap };
+      const whole = entries.length <= MAX_BLACKBOX_LOG_ENTRIES;
+      if (!whole) {
+        const why = `the slice spans ${entries.length} entries, more than the ${MAX_BLACKBOX_LOG_ENTRIES} a recording carries in full: those about neither the agreement nor the configuration in force are carried as links only, so log completeness cannot be checked`;
+        gap = gap ? `${gap}; ${why}` : why;
+      }
+      return { segment: logSegment(entries, (e) => keep.has(e.seq), cps, prev, { rest: whole }), gap };
     },
 
     /** The whole log checked against its checkpoints (and any heads the caller read from chain). */

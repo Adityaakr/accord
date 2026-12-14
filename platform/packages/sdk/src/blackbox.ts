@@ -51,6 +51,11 @@ export interface LogSegment {
   prev: string;
   links: LogLink[];
   entries: LogEntry[];
+  /** Every other entry of the slice in full (other agreements' records, configuration no longer in force), so a
+   *  checker sees that none of them is about the agreement: with them every link has its record and a log record
+   *  about the agreement left out of the slice is caught (`log.complete`). Absent: the slice carries only links for
+   *  them and log completeness is `not checked`. */
+  rest?: LogEntry[];
   checkpoints: LogCheckpoint[];
   /** The notary contract and the account that checkpoints this log, as the app names them. A verifier reads
    *  `checkpoints` on chain only when it pins this pair itself; otherwise the anchor is not checked. */
@@ -184,8 +189,17 @@ export function withCompleteness<T extends Pick<BlackboxReport, "ok" | "status">
   return { ...r, ok: r.ok && c.status !== "fail", status, completeness: c };
 }
 
-/** Said whenever a recording holds a log slice: its links do not name the agreement each entry is about. */
-export const LOG_COMPLETENESS_NOTE = "log completeness: not checked: the log's links do not say which agreement each entry is about, so a log record left out of the file is not caught";
+/** Whether the file carries every record of its log slice: `pass` when each link from `from` to the head has its
+ *  record in the file (in `entries` or `rest`), so none about the agreement was left out between them. */
+export interface LogCompleteness { status: BlackboxStatus; detail: string }
+
+/** What no check covers about a slice's completeness, said whenever a recording holds one: the records outside its
+ *  range, and, when the slice carries only links for some entries, the records among them. */
+export function logCompletenessNote(log: Pick<NonNullable<BlackboxReport["log"]>, "from" | "head_seq" | "complete">): string {
+  return log.complete.status === "pass"
+    ? `log completeness covers entries ${log.from}..${log.head_seq} only: a log record about the agreement sealed before entry ${log.from} or after ${log.head_seq} is outside the slice and is not caught`
+    : `log completeness: ${log.complete.status}: ${log.complete.detail}`;
+}
 
 /** The slice with its checkpoints replaced by those read from the notary on chain (for its own log only). */
 export const withCheckpoints = (seg: LogSegment, notary: { contract: string; account: string }, onChain: readonly LogCheckpoint[]): LogSegment =>
@@ -248,6 +262,8 @@ export interface BlackboxReport {
   completeness: Completeness;
   log: {
     name: string; from: number; head_seq: number; head: string; entries: number;
+    /** Whether every entry of the slice has its record in the file (`logCompletenessNote` says what it leaves out). */
+    complete: LogCompleteness;
     /** The newest notary checkpoint the slice reaches, if any. */
     anchored: { seq: number; head: string; tx?: string; contract?: string; account?: string; block?: number } | null;
     checkpoints: number;
@@ -351,13 +367,15 @@ interface SegmentCheck {
  */
 export function checkLogSegment(seg: LogSegment, subject: Recording["subject"], o: Pick<BlackboxOptions, "notary" | "unread" | "trustedKeys"> = {}): SegmentCheck {
   const problems: string[] = [];
-  const empty = (why: string): SegmentCheck => ({ entries: [], problems: [why], summary: { name: String(seg?.log ?? ""), from: 0, head_seq: -1, head: "", entries: 0, anchored: null, checkpoints: 0 } });
+  const empty = (why: string): SegmentCheck => ({ entries: [], problems: [why], summary: { name: String(seg?.log ?? ""), from: 0, head_seq: -1, head: "", entries: 0, complete: { status: "not checked", detail: why }, anchored: null, checkpoints: 0 } });
   if (!isObj(seg) || typeof seg.log !== "string" || !Number.isInteger(seg.from) || seg.from < 0 || typeof seg.prev !== "string" || !Array.isArray(seg.links) || !Array.isArray(seg.entries)) {
     return empty("the log slice is malformed");
   }
   if (seg.links.length === 0) return empty("the log slice has no links");
   if (seg.links.length > MAX_BLACKBOX_LINKS) return empty(`the log slice has ${seg.links.length} links, more than ${MAX_BLACKBOX_LINKS}`);
-  if (seg.entries.length > MAX_BLACKBOX_LOG_ENTRIES) return empty(`the log slice has ${seg.entries.length} entries, more than ${MAX_BLACKBOX_LOG_ENTRIES}`);
+  if (seg.rest !== undefined && !Array.isArray(seg.rest)) return empty("the log slice's rest is not a list");
+  const rest = seg.rest ?? [];
+  if (seg.entries.length + rest.length > MAX_BLACKBOX_LOG_ENTRIES) return empty(`the log slice has ${seg.entries.length + rest.length} entries, more than ${MAX_BLACKBOX_LOG_ENTRIES}`);
   if (seg.from === 0 && seg.prev !== LOG_GENESIS) problems.push("the slice starts the log but its prev is not the genesis hash");
 
   // walk the links: hashes[i] is the entry hash at seq from + i
@@ -462,10 +480,35 @@ export function checkLogSegment(seg: LogSegment, subject: Recording["subject"], 
     };
   });
 
+  // completeness: every link from `from` to the head has its record in the file. A `rest` record must be the one the
+  // chain holds at its position and about neither this agreement (that one belongs in `entries`) nor nothing checkable
+  const covered = new Set<number>();
+  entries.forEach((e) => { if (e.position !== null && e.checks.some((c) => c.name === "binding" && c.status === "pass")) covered.add(e.position); });
+  let others = 0;
+  for (const r of rest) {
+    const seq = isObj(r) && Number.isInteger(r.seq) ? (r.seq as number) : -1;
+    const record = isObj(r) && isObj(r.record) ? r.record : null;
+    const link = seq >= seg.from && seq <= headSeq ? seg.links[seq - seg.from] : undefined;
+    if (seen.has(seq)) { problems.push(`entry ${seq} appears twice`); continue; }
+    seen.add(seq);
+    let bound = false;
+    try { bound = !!record && !!link && bindingHash(record as never) === r.binding_hash && link.binding_hash === r.binding_hash; } catch { bound = false; }
+    if (!bound) { problems.push(`entry ${seq} of the slice's rest is not the record the chain holds at its position`); continue; }
+    if (aboutOf(record!, subject.agreement) === "agreement") { problems.push(`entry ${seq} is about ${subject.agreement} but the file carries it apart from the recording's entries`); continue; }
+    covered.add(seq);
+    others++;
+  }
+  const total = seg.links.length;
+  const linksOnly = total - [...covered].filter((s) => s >= seg.from && s <= headSeq).length;
+  const mine = entries.filter((e) => e.about === "agreement").length;
+  const complete: LogCompleteness = linksOnly === 0
+    ? { status: "pass", detail: `every entry ${seg.from}..${headSeq} of ${seg.log} has its record in the file: ${mine} about the agreement, ${entries.length - mine} configuration, ${others} about neither` }
+    : { status: "not checked", detail: `${linksOnly} of the slice's ${total} entries (${seg.from}..${headSeq}) are carried as links only, so a record about the agreement among them would not be caught` };
+
   return {
     entries,
     problems,
-    summary: { name: seg.log, from: seg.from, head_seq: headSeq, head: hashes.at(-1)!, entries: seg.entries.length, anchored, checkpoints: cps.length },
+    summary: { name: seg.log, from: seg.from, head_seq: headSeq, head: hashes.at(-1)!, entries: seg.entries.length, complete, anchored, checkpoints: cps.length },
   };
 }
 
@@ -538,7 +581,7 @@ function checkRecording(f: Recording, opts: BlackboxOptions, unchecked: string[]
   const { counts, status, unsigned } = summarise(entries);
   const gaps = Array.isArray(f.gaps) ? f.gaps.filter(isObj).map((g) => ({ what: String(g.what ?? ""), reason: String(g.reason ?? "") })) : [];
   const fileStatus: BlackboxStatus = problems.length ? "fail" : status;
-  if (log) unchecked.push(LOG_COMPLETENESS_NOTE);
+  if (log) unchecked.push(logCompletenessNote(log));
   return withCompleteness({
     ok: problems.length === 0 && counts.fail === 0 && entries.length > 0,
     status: entries.length ? fileStatus : problems.length ? "fail" : "not checked",
@@ -562,6 +605,7 @@ export function formatRecording(r: BlackboxReport): string[] {
   });
   if (r.log) {
     out.push(`  log       ${r.log.name} · entries ${r.log.from}..${r.log.head_seq} · head ${r.log.head.slice(0, 16)}… · ${r.log.anchored ? `anchored at ${r.log.anchored.seq}` : "no notary checkpoint reached"}`);
+    out.push(`  log-complete ${r.log.complete.status} · ${r.log.complete.detail}`);
   }
   out.push(`  complete  ${r.completeness.status} · ${r.completeness.detail}`);
   for (const g of r.gaps) out.push(`  gap       ${g.what}: ${g.reason}`);
@@ -574,9 +618,10 @@ export function formatRecording(r: BlackboxReport): string[] {
 /**
  * Builds a log slice for a recording from the entries of one log, contiguous from `entries[0]` to the head: the
  * links of every entry, the full entries `pick` selects, and the checkpoints. `prev` is the entry hash before
- * `entries[0]` (the genesis hash when it is the first).
+ * `entries[0]` (the genesis hash when it is the first). With `rest`, every entry `pick` leaves out is carried in full
+ * too (`LogSegment.rest`), so a checker can see none of them is about the agreement.
  */
-export function logSegment(entries: readonly LogEntry[], pick: (e: LogEntry) => boolean, checkpoints: readonly LogCheckpoint[], prev?: string): LogSegment | null {
+export function logSegment(entries: readonly LogEntry[], pick: (e: LogEntry) => boolean, checkpoints: readonly LogCheckpoint[], prev?: string, o: { rest?: boolean } = {}): LogSegment | null {
   if (!entries.length) return null;
   const first = entries[0]!;
   entries.forEach((e, i) => {
@@ -590,6 +635,7 @@ export function logSegment(entries: readonly LogEntry[], pick: (e: LogEntry) => 
     prev: p,
     links: entries.map((e) => ({ binding_hash: e.binding_hash, sig_hash: sigHash(e.sig) })),
     entries: entries.filter(pick),
+    ...(o.rest ? { rest: entries.filter((e) => !pick(e)) } : {}),
     checkpoints: checkpoints.filter((c) => c.log === first.log),
   };
 }

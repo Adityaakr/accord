@@ -1,5 +1,5 @@
 import {
-  BLACKBOX_SCHEMA, LOG_COMPLETENESS_NOTE, activityEvents, checkChainReceipt, checkLogSegment, completeness, isRecording, readNotaryFor, summarise, verifyRecording, withCheckpoints, withCompleteness,
+  BLACKBOX_SCHEMA, activityEvents, checkChainReceipt, checkLogSegment, completeness, isRecording, logCompletenessNote, readNotaryFor, summarise, verifyRecording, withCheckpoints, withCompleteness,
   type BlackboxEntry, type BlackboxOptions, type BlackboxReport, type ChainEvent, type Completeness, type LogSegment, type Recording,
 } from "@accord/sdk/blackbox"
 import { view } from "./nearVerify"
@@ -163,7 +163,7 @@ export async function recordLive(agreement: string, app: string, onProgress: (p:
     return withCompleteness({
       ok: logProblems.length === 0 && counts.fail === 0 && entries.length > 0, status: logProblems.length ? "fail" : status,
       agreement, network: recording.subject.network, entries, counts, unsigned, log: logSummary, problems: logProblems,
-      unchecked: ["recorded_at and gaps are the recorder's own notes: no check covers them", ...(recording.log ? [LOG_COMPLETENESS_NOTE] : [])], gaps: recording.gaps,
+      unchecked: ["recorded_at and gaps are the recorder's own notes: no check covers them", ...(logSummary ? [logCompletenessNote(logSummary)] : [])], gaps: recording.gaps,
     }, complete)
   }
   let done = 0

@@ -69,7 +69,7 @@ describe("receipt log (file store)", () => {
     expect(await s.receipts.sealConfig("service:agent#config", "params", { preflight: "on" }, actor)).not.toBeNull();
   });
 
-  it("cuts an agreement's Black Box slice: its own records and the services' configuration, never another org's", async () => {
+  it("cuts an agreement's Black Box slice: its own records and the services' configuration as entries, the rest in full", async () => {
     const { segment, gap } = await s.receipts.segmentFor("a1.test");
     expect(gap).toBeNull();
     const all = await s.receipts.list();
@@ -78,10 +78,18 @@ describe("receipt log (file store)", () => {
     expect(refs.filter((r) => r.startsWith("agent_action:") || r.startsWith("inbox:"))).toHaveLength(3);
     expect(refs.filter((r) => r === "service:agent#config")).toHaveLength(2);
     expect(refs.some((r) => r.startsWith("org:"))).toBe(false);
+    // every other entry of the range is carried in full apart from the entries, so none about a1 can be left out
+    expect(segment!.rest!.some((e) => e.record.ref.startsWith("org:"))).toBe(true);
+    expect([...segment!.entries, ...segment!.rest!].map((e) => e.seq).sort((x, y) => x - y)).toEqual(all.map((e) => e.seq));
     const { verifyRecording } = await import("@accord/sdk");
     const report = verifyRecording({ schema: "accord.blackbox.v1", subject: { agreement: "a1.test", network: "testnet" }, recorded_at: "", receipts: [], log: segment, gaps: [] }, { trustedKeys: [KeyPair.fromString(key as never).getPublicKey().toString()] });
     expect(report.problems).toEqual([]);
     expect(report.counts).toEqual({ pass: 0, fail: 0, not_checked: 5 });
+    expect(report.log!.complete.status).toBe("pass");
+    // a slice that drops a record about a1 from its entries and its rest leaves that link uncovered
+    const cut = { ...segment!, entries: segment!.entries.filter((e) => !e.record.ref.startsWith("inbox:")) };
+    const partial = verifyRecording({ schema: "accord.blackbox.v1", subject: { agreement: "a1.test", network: "testnet" }, recorded_at: "", receipts: [], log: cut, gaps: [] });
+    expect(partial.log!.complete).toMatchObject({ status: "not checked", detail: expect.stringMatching(/^1 of the slice's \d+ entries .* links only/) });
     expect((await s.receipts.segmentFor("a2.test")).segment).toBeNull();
     // a configuration too far back is left out, and the gap says so
     const capped = await s.receipts.segmentFor("a1.test", { maxLinks: 2 });
