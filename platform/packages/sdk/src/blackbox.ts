@@ -50,12 +50,10 @@ export interface LogSegment {
   from: number;
   prev: string;
   links: LogLink[];
+  /** The full entries about the agreement and the services' configuration, each inside the slice. Every other entry
+   *  of the slice (another agreement's record, an org's, a tender draft's) is served as its link only, never its
+   *  body: the chain and anchor are checked across it, and `log.complete` counts it as link only. */
   entries: LogEntry[];
-  /** Every other entry of the slice in full (other agreements' records, configuration no longer in force), so a
-   *  checker sees that none of them is about the agreement: with them every link has its record and a log record
-   *  about the agreement left out of the slice is caught (`log.complete`). Absent: the slice carries only links for
-   *  them and log completeness is `not checked`. */
-  rest?: LogEntry[];
   checkpoints: LogCheckpoint[];
   /** The notary contract and the account that checkpoints this log, as the app names them. A verifier reads
    *  `checkpoints` on chain only when it pins this pair itself; otherwise the anchor is not checked. */
@@ -76,7 +74,7 @@ const isHosted = (n: NotaryPair, network: Network) => NOTARIES[network]?.contrac
 export function notaryFor(seg: Pick<LogSegment, "notary">, network: Network, pinned: readonly NotaryPair[] = []): NotaryPair | { unread: string } {
   const n: unknown = seg?.notary;
   if (!isObj(n) || typeof n.contract !== "string" || !n.contract || typeof n.account !== "string" || !n.account) {
-    return { unread: `this log is not the one ${NOTARIES[network]?.contract ?? "a known notary"} checkpoints: the slice names no notary` };
+    return { unread: `the slice names no notary (an app names one when it sets ACCORD_NOTARY and KEEPER_ACCOUNT), so no checkpoint of ${NOTARIES[network]?.contract ?? "a notary"} is read for it` };
   }
   const pair = { contract: n.contract, account: n.account };
   if (isHosted(pair, network) || pinned.some((p) => p.contract === pair.contract && p.account === pair.account)) return pair;
@@ -190,7 +188,7 @@ export function withCompleteness<T extends Pick<BlackboxReport, "ok" | "status">
 }
 
 /** Whether the file carries every record of its log slice: `pass` when each link from `from` to the head has its
- *  record in the file (in `entries` or `rest`), so none about the agreement was left out between them. */
+ *  record in the file, so none about the agreement was left out between them; `not checked` when some are link only. */
 export interface LogCompleteness { status: BlackboxStatus; detail: string }
 
 /** What no check covers about a slice's completeness, said whenever a recording holds one: the records outside its
@@ -373,9 +371,7 @@ export function checkLogSegment(seg: LogSegment, subject: Recording["subject"], 
   }
   if (seg.links.length === 0) return empty("the log slice has no links");
   if (seg.links.length > MAX_BLACKBOX_LINKS) return empty(`the log slice has ${seg.links.length} links, more than ${MAX_BLACKBOX_LINKS}`);
-  if (seg.rest !== undefined && !Array.isArray(seg.rest)) return empty("the log slice's rest is not a list");
-  const rest = seg.rest ?? [];
-  if (seg.entries.length + rest.length > MAX_BLACKBOX_LOG_ENTRIES) return empty(`the log slice has ${seg.entries.length + rest.length} entries, more than ${MAX_BLACKBOX_LOG_ENTRIES}`);
+  if (seg.entries.length > MAX_BLACKBOX_LOG_ENTRIES) return empty(`the log slice has ${seg.entries.length} entries, more than ${MAX_BLACKBOX_LOG_ENTRIES}`);
   if (seg.from === 0 && seg.prev !== LOG_GENESIS) problems.push("the slice starts the log but its prev is not the genesis hash");
 
   // walk the links: hashes[i] is the entry hash at seq from + i
@@ -480,30 +476,17 @@ export function checkLogSegment(seg: LogSegment, subject: Recording["subject"], 
     };
   });
 
-  // completeness: every link from `from` to the head has its record in the file. A `rest` record must be the one the
-  // chain holds at its position and about neither this agreement (that one belongs in `entries`) nor nothing checkable
+  // completeness: every link from `from` to the head has its record in the file. A link with no record is another
+  // agreement's, an org's or a tender draft's record as the app serves it (link only, never its body): the walk covers
+  // it, but nothing here can say it is not about this agreement
   const covered = new Set<number>();
   entries.forEach((e) => { if (e.position !== null && e.checks.some((c) => c.name === "binding" && c.status === "pass")) covered.add(e.position); });
-  let others = 0;
-  for (const r of rest) {
-    const seq = isObj(r) && Number.isInteger(r.seq) ? (r.seq as number) : -1;
-    const record = isObj(r) && isObj(r.record) ? r.record : null;
-    const link = seq >= seg.from && seq <= headSeq ? seg.links[seq - seg.from] : undefined;
-    if (seen.has(seq)) { problems.push(`entry ${seq} appears twice`); continue; }
-    seen.add(seq);
-    let bound = false;
-    try { bound = !!record && !!link && bindingHash(record as never) === r.binding_hash && link.binding_hash === r.binding_hash; } catch { bound = false; }
-    if (!bound) { problems.push(`entry ${seq} of the slice's rest is not the record the chain holds at its position`); continue; }
-    if (aboutOf(record!, subject.agreement) === "agreement") { problems.push(`entry ${seq} is about ${subject.agreement} but the file carries it apart from the recording's entries`); continue; }
-    covered.add(seq);
-    others++;
-  }
   const total = seg.links.length;
-  const linksOnly = total - [...covered].filter((s) => s >= seg.from && s <= headSeq).length;
+  const linkOnly = total - [...covered].filter((s) => s >= seg.from && s <= headSeq).length;
   const mine = entries.filter((e) => e.about === "agreement").length;
-  const complete: LogCompleteness = linksOnly === 0
-    ? { status: "pass", detail: `every entry ${seg.from}..${headSeq} of ${seg.log} has its record in the file: ${mine} about the agreement, ${entries.length - mine} configuration, ${others} about neither` }
-    : { status: "not checked", detail: `${linksOnly} of the slice's ${total} entries (${seg.from}..${headSeq}) are carried as links only, so a record about the agreement among them would not be caught` };
+  const complete: LogCompleteness = linkOnly === 0
+    ? { status: "pass", detail: `every entry ${seg.from}..${headSeq} of ${seg.log} has its record in the file: ${mine} about the agreement, ${entries.length - mine} configuration` }
+    : { status: "not checked", detail: `${linkOnly} of the slice's ${total} entries (${seg.from}..${headSeq}) are link only: the app serves them as not this agreement's records and never their bodies, so the chain and anchor are checked across them but a record about the agreement among them would not be caught` };
 
   return {
     entries,
@@ -618,10 +601,9 @@ export function formatRecording(r: BlackboxReport): string[] {
 /**
  * Builds a log slice for a recording from the entries of one log, contiguous from `entries[0]` to the head: the
  * links of every entry, the full entries `pick` selects, and the checkpoints. `prev` is the entry hash before
- * `entries[0]` (the genesis hash when it is the first). With `rest`, every entry `pick` leaves out is carried in full
- * too (`LogSegment.rest`), so a checker can see none of them is about the agreement.
+ * `entries[0]` (the genesis hash when it is the first). An entry `pick` leaves out is served as its link only.
  */
-export function logSegment(entries: readonly LogEntry[], pick: (e: LogEntry) => boolean, checkpoints: readonly LogCheckpoint[], prev?: string, o: { rest?: boolean } = {}): LogSegment | null {
+export function logSegment(entries: readonly LogEntry[], pick: (e: LogEntry) => boolean, checkpoints: readonly LogCheckpoint[], prev?: string): LogSegment | null {
   if (!entries.length) return null;
   const first = entries[0]!;
   entries.forEach((e, i) => {
@@ -635,7 +617,6 @@ export function logSegment(entries: readonly LogEntry[], pick: (e: LogEntry) => 
     prev: p,
     links: entries.map((e) => ({ binding_hash: e.binding_hash, sig_hash: sigHash(e.sig) })),
     entries: entries.filter(pick),
-    ...(o.rest ? { rest: entries.filter((e) => !pick(e)) } : {}),
     checkpoints: checkpoints.filter((c) => c.log === first.log),
   };
 }

@@ -69,7 +69,7 @@ describe("receipt log (file store)", () => {
     expect(await s.receipts.sealConfig("service:agent#config", "params", { preflight: "on" }, actor)).not.toBeNull();
   });
 
-  it("cuts an agreement's Black Box slice: its own records and the services' configuration as entries, the rest in full", async () => {
+  it("cuts an agreement's Black Box slice: its own records and the services' configuration, never another org's", async () => {
     const { segment, gap } = await s.receipts.segmentFor("a1.test");
     expect(gap).toBeNull();
     const all = await s.receipts.list();
@@ -78,23 +78,38 @@ describe("receipt log (file store)", () => {
     expect(refs.filter((r) => r.startsWith("agent_action:") || r.startsWith("inbox:"))).toHaveLength(3);
     expect(refs.filter((r) => r === "service:agent#config")).toHaveLength(2);
     expect(refs.some((r) => r.startsWith("org:"))).toBe(false);
-    // every other entry of the range is carried in full apart from the entries, so none about a1 can be left out
-    expect(segment!.rest!.some((e) => e.record.ref.startsWith("org:"))).toBe(true);
-    expect([...segment!.entries, ...segment!.rest!].map((e) => e.seq).sort((x, y) => x - y)).toEqual(all.map((e) => e.seq));
     const { verifyRecording } = await import("@accord/sdk");
     const report = verifyRecording({ schema: "accord.blackbox.v1", subject: { agreement: "a1.test", network: "testnet" }, recorded_at: "", receipts: [], log: segment, gaps: [] }, { trustedKeys: [KeyPair.fromString(key as never).getPublicKey().toString()] });
     expect(report.problems).toEqual([]);
     expect(report.counts).toEqual({ pass: 0, fail: 0, not_checked: 5 });
-    expect(report.log!.complete.status).toBe("pass");
-    // a slice that drops a record about a1 from its entries and its rest leaves that link uncovered
-    const cut = { ...segment!, entries: segment!.entries.filter((e) => !e.record.ref.startsWith("inbox:")) };
-    const partial = verifyRecording({ schema: "accord.blackbox.v1", subject: { agreement: "a1.test", network: "testnet" }, recorded_at: "", receipts: [], log: cut, gaps: [] });
-    expect(partial.log!.complete).toMatchObject({ status: "not checked", detail: expect.stringMatching(/^1 of the slice's \d+ entries .* links only/) });
+    // the org's records in the range are served as links only: log completeness cannot say none is about a1
+    expect(report.log!.complete).toMatchObject({ status: "not checked", detail: expect.stringMatching(/^\d+ of the slice's \d+ entries \(0\.\.\d+\) are link only/) });
     expect((await s.receipts.segmentFor("a2.test")).segment).toBeNull();
     // a configuration too far back is left out, and the gap says so
     const capped = await s.receipts.segmentFor("a1.test", { maxLinks: 2 });
     expect(capped.segment).toBeNull();
     expect(capped.gap).toMatch(/more than 2 entries/);
+  });
+
+  it("serves another agreement's, an org's and a tender draft's records inside the slice as links only, never their bodies", async () => {
+    const b = await s.agentActions.begin({ agreement: "b9.test", trigger: "pay", instruction: "pay item 9 to secret.testnet", intent: { item: 9, amount: "9", recipient: "secret.testnet" } });
+    await s.agentActions.finish(b, { outcome: "sent", tx_hash: "TXB9" });
+    await s.receipts.append({
+      schema: "accord.inference.v1", ref: "tender:7#draft", provider: "near-ai", model: "m", prompt_hash: "11".repeat(32), request_hash: "22".repeat(32),
+      response_hash: "33".repeat(32), provider_signature: null, actor: { service: "app" }, at: new Date().toISOString(),
+    });
+    const a1 = await s.agentActions.begin({ agreement: "a1.test", trigger: "pay", instruction: "pay item 2", intent: { item: 2, amount: "5", recipient: "r.testnet" } });
+    await s.agentActions.finish(a1, { outcome: "sent", tx_hash: "TXA2" });
+    const { segment } = await s.receipts.segmentFor("a1.test");
+    const all = await s.receipts.list();
+    expect(segment!.links).toHaveLength(all.length); // the walk still crosses every entry
+    const served = JSON.stringify(segment);
+    for (const secret of ["b9.test", "secret.testnet", "TXB9", "tender:7#draft", "accord.inference.v1", "org:", "Acme", "acme.com", "bob.testnet"]) expect(served).not.toContain(secret);
+    const { verifyRecording } = await import("@accord/sdk");
+    const report = verifyRecording({ schema: "accord.blackbox.v1", subject: { agreement: "a1.test", network: "testnet" }, recorded_at: "", receipts: [], log: segment, gaps: [] }, { trustedKeys: [KeyPair.fromString(key as never).getPublicKey().toString()] });
+    expect(report.problems).toEqual([]);
+    expect(report.counts.fail).toBe(0);
+    expect(report.entries.every((e) => e.checks.find((c) => c.name === "chain")!.status === "pass")).toBe(true);
   });
 
   it("ends an agreement's slice at the first checkpoint after its last record, not at the log's head", async () => {

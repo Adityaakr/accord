@@ -39,13 +39,13 @@ export const HOLDS = [
 export const PROVES = [
   "Each on-chain entry is in a NEAR block approved by the block producers its receipt names, and says what the chain says: change one byte of its record and its binding check fails.",
   "Each agent record hashes to the binding hash its log entry holds, and the entries chain to a head the notary holds on NEAR: an edited or reordered record the file holds fails, even one re-sealed and re-chained, once a checkpoint read from the notary covers it.",
-  "A left-out record is caught by the completeness checks: the agreement's on-chain events are read and each one without a receipt in the file is named as missing, and every entry of the log slice must have its record in the file, so a log record left out between the slice's first and last entries is caught. Offline the on-chain check reads not checked, and a log record outside the slice is not caught.",
+  "A left-out record is caught by the completeness checks: the agreement's on-chain events are read and each one without a receipt in the file is named as missing, and when every entry of the log slice has its record in the file, a log record left out inside the slice is caught. Offline the on-chain check reads not checked; other rooms' entries, served as links only, and records outside the slice are not covered.",
   "Every check runs in your browser, or with the CLI: no account, no key, nothing uploaded. The only reads are the notary's checkpoints, a view call to NEAR, and the agreement's event list from the app.",
 ] as const
 
 export const DOES_NOT = [
   "That the head is NEAR's own: compare its block hash with any NEAR node or explorer, or pin it with --trust-head.",
-  "That the file holds every record: whoever made it chose which receipts and log records to include, and only a record it holds can fail. The completeness checks catch a left-out on-chain receipt when they can read the chain, and a left-out log record only inside the log slice's range.",
+  "That the file holds every record: whoever made it chose which receipts and log records to include, and only a record it holds can fail. The completeness checks catch a left-out on-chain receipt when they can read the chain, and a left-out log record only inside a log slice whose every entry has its record.",
   "That a service sealed everything it did, or ran the configuration it sealed. The log proves only that what was sealed has not changed since.",
   "That the log was not rewritten before a notary checkpoint covered it: a record sealed after the newest checkpoint, or checked with no notary read, reads not checked. Checkpoints copied inside a file are never taken as the notary's word.",
   "Anything about a mandate's limits, the instructions or the negotiation transcript: a recording carries commitments and hashes, never those.",

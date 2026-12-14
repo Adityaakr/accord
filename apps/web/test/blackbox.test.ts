@@ -174,7 +174,7 @@ describe("a live recording", () => {
     const selfHosted = recordingJson({ ...done.recording, log: { ...done.recording.log!, notary: undefined } })
     const other = await checkRecordingText(selfHosted, withNotary(elsewhere))
     expect(other.ok && other.report.counts).toEqual({ pass: 0, fail: 0, not_checked: 2 })
-    expect(other.ok && other.report.entries[0]!.checks.find((k) => k.name === "anchor")!.detail).toBe("needs a notary read: this log is not the one notary.accord-v2.testnet checkpoints: the slice names no notary")
+    expect(other.ok && other.report.entries[0]!.checks.find((k) => k.name === "anchor")!.detail).toBe("needs a notary read: the slice names no notary (an app names one when it sets ACCORD_NOTARY and KEEPER_ACCOUNT), so no checkpoint of notary.accord-v2.testnet is read for it")
   })
 
   it("says why when the app does not know the agreement", async () => {

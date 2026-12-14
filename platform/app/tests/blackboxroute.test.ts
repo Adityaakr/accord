@@ -40,7 +40,7 @@ describe("/api/blackbox/<agreement>/log", () => {
     expect(r.headers.get("retry-after")).toBe("10");
   });
 
-  it("serves the store's slice end to end: a verifier sees every record of its range and reads log completeness as pass", async () => {
+  it("serves the store's slice end to end: another agreement's records as links only, checked by the verifier across them", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "accord-blackbox-route-"));
     delete process.env.DATABASE_URL;
     delete process.env.ACCORD_RECEIPT_KEY;
@@ -62,12 +62,14 @@ describe("/api/blackbox/<agreement>/log", () => {
       const body = await r.json() as { segment: LogSegment; gap: string | null };
       expect(body.gap).toBeNull();
       expect(body.segment.entries.map((e) => e.seq)).toEqual([0, 1, 4]);
-      expect(body.segment.rest!.map((e) => e.seq)).toEqual([2, 3]);
+      expect(body.segment.links).toHaveLength(5);
+      expect(JSON.stringify(body.segment)).not.toContain("a7.accord-v2.testnet");
       const rec: Recording = { schema: "accord.blackbox.v1", subject: { agreement: AG, network: "testnet" }, recorded_at: "", receipts: [], log: body.segment, gaps: [] };
       const report = verifyRecording(rec, { notary: { ...notary, checkpoints: body.segment.checkpoints } });
       expect(report.problems).toEqual([]);
       expect(report.counts).toEqual({ pass: 3, fail: 0, not_checked: 0 });
-      expect(report.log!.complete).toEqual({ status: "pass", detail: "every entry 0..4 of accord-ops has its record in the file: 2 about the agreement, 1 configuration, 2 about neither" });
+      expect(report.log).toMatchObject({ from: 0, head_seq: 4, anchored: { seq: 4 } });
+      expect(report.log!.complete.detail).toMatch(/^2 of the slice's 5 entries \(0\.\.4\) are link only/);
     } finally {
       delete process.env.ACCORD_STORE_FILE;
       rmSync(dir, { recursive: true, force: true });
