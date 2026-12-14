@@ -3,6 +3,10 @@
    its checks inside), the badge and its snippets. Red only for a refusal, a revoked key, or a check that failed. */
 
 .sourceText { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+/* A verdict in plain words, with the technical line (as the CLI prints it) under it */
+.plainVerdict { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 0; max-width: 560px; text-align: right; }
+.plainLine { font-size: 15px; line-height: 1.45; }
+.techLine { font-size: 11.5px; line-height: 1.5; color: var(--text-weak); overflow-wrap: anywhere; }
 
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
 .actions button:disabled { opacity: 0.5; cursor: default; }
@@ -50,4 +54,71 @@
   .checkRow > :nth-child(3) { grid-column: 2 / span 2; grid-row: 2; }
   .checkRow > :nth-child(4) { grid-column: 3; grid-row: 1; }
   .sourceText { text-align: left; }
+  .plainVerdict { align-items: flex-start; text-align: left; }
+}
+
+/* A numbered prose line (what a pass proves, what it does not): two columns at every width, number then text, so the
+   text always takes the column's full width. It is not a .row: the four-column row put the text in the 150px name
+   column on a desktop, and pushed it to its own line under the number on a phone. */
+.proseRow { display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 16px; }
+.proseRow > :last-child { grid-column: 2; grid-row: 1; }
+
+/* /blackbox, the landing page: each block a centred section, cards on a grid of minmax(0, 1fr) tracks */
+.landing { align-items: center; gap: 40px; padding: 0 0 96px; }
+.problem { max-width: 640px; margin: 16px 0 0; text-align: center; font-size: 19px; line-height: 1.5; color: var(--text-medium); text-wrap: balance; }
+
+.steps, .cards { list-style: none; margin: 0; padding: 0; width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.card { min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 24px; border: 1px solid var(--hairline); border-radius: 12px; background: var(--elevation-strong); }
+.cardNum { font-size: 12px; color: var(--text-weak); }
+.cardTitle { margin: 0; font-size: 18px; font-weight: 500; line-height: 1.3; color: var(--text-strong); }
+.cardText { margin: 0; font-size: 14.5px; line-height: 1.6; color: var(--text-medium); }
+.cardText :global(.mono) { font-size: 13px; color: var(--text-strong); overflow-wrap: anywhere; }
+
+.legend { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.legendRow { display: grid; grid-template-columns: 124px minmax(0, 1fr); column-gap: 10px; align-items: baseline; }
+.legendWord { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; white-space: nowrap; }
+.legendDot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 999px; background: currentColor; }
+.legendText { font-size: 13.5px; line-height: 1.5; color: var(--text-medium); }
+
+.split { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.half { min-width: 0; padding: 28px; border: 1px solid var(--hairline); border-radius: 12px; background: var(--elevation-strong); }
+.halfTitle { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font-size: 18px; font-weight: 500; color: var(--text-strong); }
+.plainList { margin: 0; padding: 0 0 0 20px; display: flex; flex-direction: column; gap: 12px; font-size: 15px; line-height: 1.6; color: var(--text-medium); }
+.plainList li::marker { color: var(--text-weak); font-family: var(--mono); font-size: 12px; }
+
+.ways { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.way { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 24px; border: 1px solid var(--hairline); border-radius: 12px; background: var(--elevation-strong); }
+.wayWide { grid-column: 1 / -1; }
+.cmds { width: 100%; display: flex; flex-direction: column; }
+.cmdRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; min-width: 0; }
+.inlineLink { color: var(--text-strong); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(var(--ink-rgb), 0.3); }
+.inlineLink:hover { text-decoration-color: currentColor; }
+
+.tech { width: 100%; max-width: 760px; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
+.techSummary { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; padding: 18px 0; cursor: pointer; list-style: none; font-size: 16px; color: var(--text-strong); }
+.techSummary::-webkit-details-marker { display: none; }
+.techSummary::after { content: "+"; font-family: var(--mono); color: var(--text-weak); margin-left: auto; }
+.tech[open] .techSummary::after { content: "−"; }
+.techSummary:hover { color: var(--teal); }
+.techSummary:focus { outline: none; }
+.techSummary:focus-visible { outline: 2px solid rgba(var(--ink-rgb), 0.5); outline-offset: 3px; border-radius: 3px; }
+.techHint { font-size: 13px; color: var(--text-weak); }
+.techBody { padding: 8px 0 28px; }
+
+.cta { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-top: 16px; }
+.ctaText { margin: 0; font-size: 22px; color: var(--text-strong); text-align: center; }
+
+@media (max-width: 1199.98px) {
+  .landing { padding: 0 24px 80px; }
+  .steps, .cards { grid-template-columns: minmax(0, 1fr); max-width: 760px; }
+  .split, .ways { grid-template-columns: minmax(0, 1fr); max-width: 760px; }
+}
+@media (max-width: 809.98px) {
+  .proseRow { grid-template-columns: 24px minmax(0, 1fr); column-gap: 12px; }
+  .landing { gap: 28px; padding: 0 16px 64px; }
+  .problem { margin-top: 8px; font-size: 17px; }
+  .card, .way { padding: 20px; }
+  .half { padding: 22px 20px; }
+  .legendRow { grid-template-columns: minmax(0, 1fr); row-gap: 2px; }
+  .ctaText { font-size: 19px; }
 }

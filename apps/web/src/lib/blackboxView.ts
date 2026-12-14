@@ -124,3 +124,40 @@ export const blockUrl = (network: string | null, hash: string) => `https://${net
 
 /** `33 pass · 0 fail · 0 not checked` */
 export const countsLine = (c: { pass: number; fail: number; not_checked: number }) => `${c.pass} pass · ${c.fail} fail · ${c.not_checked} not checked`
+
+/* Plain words for a reader who is not a developer. The technical name (pass, fail, not checked) stays in the hint, shown
+   on hover, and in each entry's checks when it is opened. A plain word never says more than the technical one. */
+export const PLAIN_STATUS: Record<BlackboxStatus, { word: string; hint: string }> = {
+  pass: { word: "checked", hint: "pass: this step matches the record it names, and nothing in it was changed" },
+  fail: { word: "failed", hint: "fail: this step does not match the record it names, for example it was edited or reordered" },
+  "not checked": { word: "couldn't check", hint: "not checked: this step could not be checked here, so it is neither a pass nor a fail; open it for the reason" },
+}
+
+type VerdictInput = { entries: unknown[]; counts: { pass: number; fail: number; not_checked: number }; unsigned?: number; problems: string[] }
+
+/** The tamper verdict's tone: bad on a failed entry or a problem with the file, ok only when every entry passes. */
+export function verdictTone(r: VerdictInput): "ok" | "weak" | "bad" {
+  if (r.counts.fail || r.problems.length) return "bad"
+  if (!r.entries.length || r.counts.not_checked || r.unsigned) return "weak"
+  return "ok"
+}
+
+/** One sentence on the tamper check, in plain words. */
+export function plainVerdict(r: VerdictInput, sofar = false): string {
+  const n = r.entries.length
+  const { pass, fail, not_checked } = r.counts
+  const lead = sofar ? "So far: " : ""
+  const unsigned = r.unsigned ? ` ${r.unsigned} agent ${r.unsigned === 1 ? "note is" : "notes are"} unsigned, so only partly checked.` : ""
+  if (fail > 0) return `${lead}${fail} of ${n} ${n === 1 ? "step" : "steps"} ${fail === 1 ? "does not match its record" : "do not match their records"}.${unsigned}`
+  if (r.problems.length) return `${lead}The file has ${r.problems.length === 1 ? "a problem" : `${r.problems.length} problems`}, so it does not pass.${unsigned}`
+  if (n === 0) return sofar ? "So far: no steps read yet." : "No steps in this recording."
+  if (not_checked === 0) return `${lead}All ${n} ${n === 1 ? "step" : "steps"} checked. None was edited or reordered.${unsigned}`
+  return `${lead}${pass} of ${n} steps checked and none failed; ${not_checked} could not be checked here.${unsigned}`
+}
+
+/** One sentence on the completeness check (are on-chain steps missing from the file?), in plain words. */
+export function plainCompleteness(status: BlackboxStatus): string {
+  if (status === "pass") return "No on-chain step of this deal is missing from the file."
+  if (status === "fail") return "Some on-chain steps of this deal are missing from the file."
+  return "Could not check here whether on-chain steps are missing: the deal's list of on-chain steps could not be read."
+}

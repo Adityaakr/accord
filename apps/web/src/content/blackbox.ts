@@ -79,3 +79,44 @@ export function badgeSnippet(origin: string, agreement: string): string {
 export function badgeMarkdown(origin: string, agreement: string): string {
   return `[![${BADGE_ALT}](${origin}${BADGE_PATH})](${origin}/blackbox/${agreement})`
 }
+
+/* The /blackbox landing page, in plain words for a reader who is not a developer. Each line says no more than the
+   technical lists above (HOLDS, PROVES, DOES_NOT), which stay on the page under "Technical details". */
+export const LANDING = {
+  title: "Know what your AI agent actually did.",
+  lead: "Black Box is a flight recorder for AI agents. It replays every step your agent took in an Accord deal, in order, and checks each step in your browser against public records on the NEAR blockchain. If a step was edited or reordered, it shows up red.",
+  problem: "You let an AI agent negotiate or pay for you. Afterwards, how do you know what it did, and that nobody changed the story?",
+} as const
+
+export const STEPS = [
+  { title: "Pick a deal", text: "Open the app and paste a deal's id, or pick a recent one. No account, no wallet, nothing to install." },
+  { title: "Watch the replay", text: "Every step appears in the order it happened: the deal opened, the terms agreed, each payment, any payment the contract refused, the agent's key switched off." },
+  { title: "See the verdict", text: "Each step gets a color, and you can open it to see why.", legend: true },
+] as const
+
+export const LEGEND = [
+  { status: "pass", word: "checked", text: "It matches the public record it names." },
+  { status: "fail", word: "failed", text: "It does not match, for example it was edited or reordered." },
+  { status: "not checked", word: "couldn't check", text: "It could not be checked here yet. The step says why." },
+] as const
+
+export const AUDIENCE = [
+  { who: "People who use AI agents", text: "See what your agent did for you, step by step, and check it yourself in your browser instead of taking its word for it." },
+  { who: "Businesses that hire agents", text: "Send a client or partner one file. They can check it on their own computer, even offline, with no account." },
+  { who: "Auditors and disputes", text: "When a payment is questioned, replay the deal: which payments went out, which were refused and why, in the order it happened." },
+] as const
+
+/** What a green check means, in plain words: PROVES, said simply */
+export const PLAIN_PROVES = [
+  "The step really happened on NEAR, in the block it names, and says exactly what the blockchain says.",
+  "The agent's notes (what it meant to do, what came back) are the ones sealed at the time, once a public checkpoint on NEAR covers them. Change or reorder one and it fails.",
+  "The check ran on your own device: no account, no key, nothing uploaded.",
+] as const
+
+/** What it cannot tell you, in plain words: DOES_NOT, said simply */
+export const PLAIN_LIMITS = [
+  "Whether the file holds every step. A missing on-chain step is named when the blockchain can be read; a missing agent note is not caught.",
+  "Whether a service recorded everything it did. Only that what it recorded has not changed since.",
+  "Anything private. The deal's limits, instructions and negotiation stay out of the recording, which holds only fingerprints (hashes) of them.",
+  "That the check starts from NEAR's own block. Compare that block's hash with any NEAR explorer to be sure.",
+] as const

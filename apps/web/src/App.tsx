@@ -24,6 +24,7 @@ const Verify = lazyPage(() => import("./pages/Verify").then((m) => m.Verify))
 const Join = lazyPage(() => import("./pages/Join").then((m) => m.Join))
 const Try = lazyPage(() => import("./pages/Try").then((m) => m.Try))
 const Blackbox = lazyPage(() => import("./pages/Blackbox").then((m) => m.Blackbox))
+const BlackboxApp = lazyPage(() => import("./pages/BlackboxApp").then((m) => m.BlackboxApp))
 const BlackboxRecording = lazyPage(() => import("./pages/BlackboxRecording").then((m) => m.BlackboxRecording))
 
 export const NOT_FOUND = NotFound
@@ -44,6 +45,7 @@ export const ROUTE_TABLE: { path: string; page?: Page }[] = [
   { path: "/record", page: Record },
   { path: "/verify", page: Verify },
   { path: "/blackbox", page: Blackbox },
+  { path: "/blackbox/app", page: BlackboxApp },
   { path: "/blackbox/:agreement", page: BlackboxRecording },
   { path: "/join", page: Join },
   { path: "/try", page: Try },
