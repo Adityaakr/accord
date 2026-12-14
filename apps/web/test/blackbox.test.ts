@@ -9,7 +9,7 @@ import { NOTARIES, logSegment } from "@accord/sdk/blackbox"
 import { chainEntry, sealRecord, type LogEntry } from "../../../platform/packages/sdk/src/receiptlog"
 import { checkReceiptText } from "../src/lib/receiptCheck"
 import { badgeMarkdown, badgeOrigin, badgeSnippet, BLACKBOX_EXAMPLE, EXAMPLE_ROWS } from "../src/content/blackbox"
-import { countsLine, entryLabel } from "../src/lib/blackboxView"
+import { countsLine, entryLabel, PLAIN_STATUS, plainCompleteness, plainVerdict } from "../src/lib/blackboxView"
 
 const offlineNotary: ReadNotary = async () => { throw new Error("no network in tests") }
 const offlineEvents: ReadEvents = async () => { throw new Error("no network in tests") }
@@ -195,5 +195,31 @@ describe("the badge", () => {
     const site = "https://accordweb-production.up.railway.app" // SITE_URL in seo/routes.mjs
     for (const o of [undefined, "", "null", "http://localhost:5180", "http://127.0.0.1:4173", "http://[::1]:3000", "http://example.org", "https://app.localhost"]) expect(badgeOrigin(o), String(o)).toBe(site)
     expect(badgeOrigin("https://useaccord.tech")).toBe("https://useaccord.tech")
+  })
+})
+
+describe("the plain words the pages show", () => {
+  const counts = (pass: number, fail: number, not_checked: number) => ({ entries: Array(pass + fail + not_checked).fill(0), counts: { pass, fail, not_checked } })
+
+  it("say all checked only when every entry passes", () => {
+    expect(plainVerdict(counts(33, 0, 0))).toBe("All 33 steps checked. None was edited or reordered.")
+    expect(plainVerdict(counts(32, 0, 1))).not.toMatch(/All|None was/)
+    expect(plainVerdict(counts(32, 1, 0))).toBe("1 of 33 steps does not match its record.")
+    expect(plainVerdict({ ...counts(3, 0, 0), unsigned: 1 })).toMatch(/only partly checked/)
+  })
+
+  it("name a missing step only on a fail, and say could not check otherwise", () => {
+    expect(plainCompleteness("pass")).toMatch(/No on-chain step/)
+    expect(plainCompleteness("fail")).toMatch(/missing from the file/)
+    expect(plainCompleteness("not checked")).toMatch(/^Could not check/)
+  })
+
+  it("keep the technical name in every hint", () => {
+    for (const s of ["pass", "fail", "not checked"] as const) expect(PLAIN_STATUS[s].hint.startsWith(`${s}:`)).toBe(true)
+  })
+
+  it("read the served recording as all checked", () => {
+    if (!served.ok) throw new Error(served.error)
+    expect(plainVerdict(served.report)).toBe("All 33 steps checked. None was edited or reordered.")
   })
 })

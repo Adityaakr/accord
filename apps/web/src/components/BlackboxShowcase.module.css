@@ -1,0 +1,67 @@
+/* The /blackbox showcase: a live recording in a quiet app frame (window bar, then the replay's own language: a head
+   line, the verdict, numbered rows with their result). Teal only for a pass, refusal red only for a refusal, a revoked
+   key or a check that failed, grey for not checked. Every column is minmax(0, 1fr) or fixed, so nothing squeezes. */
+.frame { width: 100%; max-width: 880px; margin: 0; border: 1px solid var(--hairline); border-radius: 14px; background: var(--elevation-strong); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.22); overflow: hidden; }
+
+.bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 10px 16px; border-bottom: 1px solid var(--hairline); background: var(--elevation-medium); }
+.barDots { display: inline-flex; gap: 6px; }
+.barDots i { width: 9px; height: 9px; border-radius: 999px; background: rgba(var(--ink-rgb), 0.18); }
+.barUrl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-weak); }
+.barLive { font-size: 11.5px; color: var(--text-weak); white-space: nowrap; }
+
+.body { display: flex; flex-direction: column; gap: 22px; padding: 26px 32px 24px; }
+
+.label { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-weak); }
+.head { display: grid; grid-template-columns: 180px minmax(0, 1fr); align-items: baseline; column-gap: 16px; row-gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--hairline); }
+.headLink { font-size: 13px; color: var(--text-strong); text-decoration: none; overflow-wrap: anywhere; }
+.headLink:hover { color: var(--teal); }
+.headNote { grid-column: 2; font-size: 13px; line-height: 1.5; color: var(--text-weak); }
+
+.verdict { display: flex; flex-direction: column; gap: 14px; }
+.verdictRow { display: grid; grid-template-columns: 180px minmax(0, 1fr); align-items: baseline; column-gap: 16px; row-gap: 3px; }
+.verdictText { font-size: 17px; line-height: 1.4; color: var(--text-strong); }
+.tech { grid-column: 2; font-size: 11.5px; color: var(--text-weak); overflow-wrap: anywhere; }
+
+.rows { list-style: none; margin: 0; padding: 14px 0 0; border-top: 1px solid var(--hairline); }
+.row { display: grid; grid-template-columns: 28px minmax(0, 1fr) 120px; align-items: center; column-gap: 16px; min-height: 50px; padding: 4px 0; }
+.rowOpen { padding-bottom: 10px; }
+.num { font-size: 11.5px; color: var(--text-weak); }
+.main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.name { font-size: 15px; color: var(--text-strong); overflow-wrap: anywhere; }
+.meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; font-size: 11.5px; color: var(--text-weak); }
+.tx { color: var(--teal); text-decoration: none; }
+.tx:hover { text-decoration: underline; text-underline-offset: 3px; }
+.status { justify-self: end; display: inline-flex; align-items: center; gap: 7px; font-size: 12px; white-space: nowrap; }
+.dot { width: 7px; height: 7px; border-radius: 999px; background: currentColor; }
+
+/* The refused payment, opened: its checks, plain words first, the technical name beside */
+.checks { grid-column: 2 / span 2; list-style: none; margin: 10px 0 0; padding: 10px 14px; border-radius: 10px; background: var(--elevation-medium); display: flex; flex-direction: column; gap: 2px; }
+.check { display: grid; grid-template-columns: minmax(0, 1fr) auto 120px; align-items: baseline; column-gap: 14px; padding: 5px 0; }
+.checkPlain { font-size: 13.5px; line-height: 1.45; color: var(--text-medium); }
+.checkTech { font-size: 11.5px; color: var(--text-weak); white-space: nowrap; }
+
+.ok { color: var(--teal); }
+.bad { color: var(--refusal); }
+.weak { color: var(--text-weak); }
+
+.foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px 20px; padding-top: 16px; border-top: 1px solid var(--hairline); font-size: 13px; line-height: 1.55; color: var(--text-weak); }
+.footLink { color: var(--text-strong); text-decoration: none; white-space: nowrap; }
+.footLink:hover { color: var(--teal); }
+.headLink:focus, .tx:focus, .footLink:focus { outline: none; }
+.headLink:focus-visible, .tx:focus-visible, .footLink:focus-visible { outline: 2px solid rgba(var(--ink-rgb), 0.5); outline-offset: 3px; border-radius: 3px; }
+
+@media (max-width: 809.98px) {
+  .frame { border-radius: 12px; }
+  .bar { grid-template-columns: auto minmax(0, 1fr); padding: 9px 12px; }
+  .barLive { display: none; }
+  .body { gap: 18px; padding: 18px 16px 18px; }
+  .head, .verdictRow { grid-template-columns: minmax(0, 1fr); }
+  .headNote, .tech { grid-column: 1; }
+  .verdictText { font-size: 16px; }
+  .row { grid-template-columns: 22px minmax(0, 1fr) auto; column-gap: 10px; }
+  .checks { grid-column: 1 / span 3; padding: 8px 12px; }
+  .check { grid-template-columns: minmax(0, 1fr) auto; row-gap: 1px; }
+  .checkTech { grid-column: 1; grid-row: 2; }
+  .check > :last-child { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+}
+@media (max-width: 1199.98px) { .frame { max-width: 760px; } }

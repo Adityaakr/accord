@@ -3,7 +3,7 @@
 Black Box replays what an agent did in an Accord agreement, in order, from Accord's own sealed records, and checks every entry the file holds. One file holds the recording (`accord.blackbox.v1`), and anyone can check it offline. It is Accord's own work, built on [`receipts.md`](receipts.md) and [`receipt-log.md`](receipt-log.md), with no other product's code or SDK.
 
 - **See one:** [/blackbox/a153.accord-v2.testnet](https://accordweb-production.up.railway.app/blackbox/a153.accord-v2.testnet), a "Try a deal" room run on 13 Dec 2026 from opening to settlement: 33 on-chain events, one redirected payment refused with `ERR_PAYEE_MISMATCH`, the agent's key revoked. Every entry reads `pass`.
-- **Open any agreement:** [/blackbox](https://accordweb-production.up.railway.app/blackbox) lists the app's recent agreements; opening one records it live in your browser.
+- **Open any agreement:** [/blackbox/app](https://accordweb-production.up.railway.app/blackbox/app) lists the app's recent agreements; opening one records it live in your browser. [/blackbox](https://accordweb-production.up.railway.app/blackbox) is the landing page, in plain words, with a live check of a153. The site shows each result in plain words (`checked`, `failed`, `couldn't check` for `pass`, `fail`, `not checked`), the technical name on hover and in each entry's checks.
 - **Show it:** each recording page has a static "Recorded by Accord Black Box" badge (`/blackbox/badge.svg`) with an HTML and a Markdown snippet linking to the recording. The badge is a fixed picture and never shows a result: the check runs on the recording's page, in the visitor's browser.
 
 ## What a recording holds

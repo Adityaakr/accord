@@ -8,7 +8,7 @@ import { CopyButton } from "../components/CopyButton"
 import { LINKS } from "../content/links"
 import { BLACKBOX_DOC, BLACKBOX_EXAMPLE } from "../content/blackbox"
 import { usePageMeta } from "../lib/meta"
-import { accountUrl, blockUrl, clock, countsLine, day, entryDetail, entryLabel, isAccountId, isRed, recordingPath, txUrl } from "../lib/blackboxView"
+import { accountUrl, blockUrl, clock, countsLine, day, entryDetail, entryLabel, isAccountId, isRed, PLAIN_STATUS, plainCompleteness, plainVerdict, recordingPath, txUrl } from "../lib/blackboxView"
 import type { FileResult, LiveProgress, Recording } from "../lib/blackboxCheck"
 import { BadgeBlock } from "../components/BlackboxBadge"
 import tl from "../styles/Timeline.module.css"
@@ -87,7 +87,7 @@ export function BlackboxRecording() {
 
   return (
     <div className={vs.page}>
-      <PageHero centered pill="Black Box" title="Replay the recording." lead="The records in this recording, in order. Each entry is checked in this browser: pass, fail or not checked, never upgraded. An edited or reordered record fails; a left-out on-chain receipt is caught only by the completeness check, and a left-out log record is not caught." />
+      <PageHero centered pill="Black Box" title="Replay the recording." lead="Every step in this deal, in order, each checked in this browser. Green is checked, red failed, grey could not be checked here, and a result is never upgraded. An edited or reordered step fails; a step left out of the file is caught only if it happened on chain, by comparing the file with the deal's on-chain steps." />
       <section className={`section ${vs.main}`}>
         <div className={tl.column}>
           <div className={tl.head}>
@@ -106,6 +106,7 @@ export function BlackboxRecording() {
           <p className={`${tl.note} ${vs.receiptNote}`}>
             A pass means the entry is consistent with itself and with the chain or log it names. Trust in an on-chain entry starts at its head block: compare the head&apos;s hash with any NEAR node or explorer. Trust in an agent record starts at the notary checkpoint it reaches, read by this browser from <span className="mono">notary.accord-v2.testnet</span> on NEAR when it checks the recording, never taken from the file; when NEAR cannot be read, or a record was sealed after the newest checkpoint, its anchor reads not checked. A signed record passes only from a key Accord publishes, and the hosted services publish none yet.{" "}
             <a href={BLACKBOX_DOC} target="_blank" rel="noreferrer" className={tl.noteLink}>What each check proves</a>
+            <Link to="/blackbox/app" className={tl.noteLink}>Open another recording<Arrow /></Link>
             <Link to="/blackbox" className={tl.noteLink}>About Black Box<Arrow /></Link>
           </p>
         </div>
@@ -130,7 +131,7 @@ function Header({ state, agreement, onRecord, onFile }: { state: State; agreemen
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     })
   }
-  const verdictClass = report.status === "pass" ? tl.ok : report.status === "fail" ? tl.bad : tl.weak
+  const verdictClass = report.counts.fail ? tl.bad : report.counts.not_checked || report.unsigned ? tl.weak : tl.ok
   return (
     <>
       <div className={tl.head}>
@@ -138,15 +139,17 @@ function Header({ state, agreement, onRecord, onFile }: { state: State; agreemen
         <span className={`${tl.headMeta} ${styles.sourceText}`} aria-live="polite">{sourceText}</span>
       </div>
       <div className={tl.head}>
-        <span className={tl.headLabel}>Tamper check</span>
-        <span className={`mono ${vs.verdict} ${verdictClass}`} aria-live="polite">
-          {report.entries.length} entries · {countsLine(report.counts)}{report.unsigned ? ` · ${report.unsigned} unsigned, so partly checked` : ""}{state.phase === "recording" ? " · so far" : ""}
+        <span className={tl.headLabel} title="The tamper check">Edited or reordered?</span>
+        <span className={styles.plainVerdict} aria-live="polite">
+          <span className={`${styles.plainLine} ${verdictClass}`}>{plainVerdict(report, state.phase === "recording")}</span>
+          <span className={`mono ${styles.techLine}`} title="The tamper check, as the CLI prints it">{report.entries.length} entries · {countsLine(report.counts)}{report.unsigned ? ` · ${report.unsigned} unsigned, so partly checked` : ""}{state.phase === "recording" ? " · so far" : ""}</span>
         </span>
       </div>
       <div className={tl.head}>
-        <span className={tl.headLabel}>Completeness</span>
-        <span className={`mono ${vs.verdict} ${report.completeness.status === "pass" ? tl.ok : report.completeness.status === "fail" ? tl.bad : tl.weak}`} aria-live="polite">
-          {report.completeness.status} · {report.completeness.detail}
+        <span className={tl.headLabel} title="The completeness check">Missing steps?</span>
+        <span className={styles.plainVerdict} aria-live="polite">
+          <span className={`${styles.plainLine} ${report.completeness.status === "pass" ? tl.ok : report.completeness.status === "fail" ? tl.bad : tl.weak}`}>{plainCompleteness(report.completeness.status)}</span>
+          <span className={`mono ${styles.techLine}`} title="The completeness check, as the CLI prints it">completeness: {report.completeness.status} · {report.completeness.detail}</span>
         </span>
       </div>
       <div className={styles.actions}>
@@ -190,8 +193,8 @@ function Timeline({ state }: { state: Extract<State, { phase: "ready" | "recordi
   return (
     <div className={tl.group}>
       <p className={tl.groupLabel}>
-        <span>Timeline · <span className={tl.lower}>on chain and off chain, in order (UTC)</span></span>
-        <span className={tl.groupMeta}>{report.counts.pass + report.counts.fail + report.counts.not_checked} checked</span>
+        <span>Timeline · <span className={tl.lower}>every step, on chain and off chain, in order (UTC)</span></span>
+        <span className={tl.groupMeta}>{report.counts.pass + report.counts.fail + report.counts.not_checked} steps</span>
       </p>
       <ol className={styles.entries} aria-busy={state.phase === "recording"}>
         {report.entries.map((e, i) => {
@@ -215,7 +218,7 @@ function Timeline({ state }: { state: Extract<State, { phase: "ready" | "recordi
                       {detail ? <span className={red ? tl.bad : ""}>{detail}</span> : null}
                     </span>
                   </span>
-                  <span className={`mono ${tl.status} ${STATUS_CLASS[e.status]}`}>{e.status}</span>
+                  <span className={`mono ${tl.status} ${STATUS_CLASS[e.status]}`} title={PLAIN_STATUS[e.status].hint}>{PLAIN_STATUS[e.status].word}</span>
                 </summary>
                 <div className={styles.entryBody}>
                   {e.reason ? <p className={`${styles.reason} ${e.status === "fail" ? tl.bad : ""}`}>{e.reason}</p> : null}
@@ -249,7 +252,7 @@ function Timeline({ state }: { state: Extract<State, { phase: "ready" | "recordi
                 <span className={styles.entryName}>Not in this recording: {g.what}</span>
                 <span className={`${styles.entryMeta} ${styles.gapReason}`}>{g.reason}</span>
               </span>
-              <span className={`mono ${tl.status} ${tl.weak}`}>not checked</span>
+              <span className={`mono ${tl.status} ${tl.weak}`} title={PLAIN_STATUS["not checked"].hint}>{PLAIN_STATUS["not checked"].word}</span>
             </div>
           </li>
         ))}

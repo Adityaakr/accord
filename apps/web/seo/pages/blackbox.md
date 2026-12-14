@@ -1,30 +1,100 @@
-Black Box
+Black Box · a flight recorder for AI agents
 
-# A flight recorder for AI agents.
+# Know what your AI agent actually did.
 
-Replay what an agent did in an Accord agreement, in order, from sealed records. Every entry is checked in your browser and an edited or reordered record fails; a left-out on-chain receipt is caught by comparing the file with the chain's events. The whole recording is one file anyone can check offline.
+Black Box is a flight recorder for AI agents. It replays every step your agent took in an Accord deal, in order, and checks each step in your browser against public records on the NEAR blockchain. If a step was edited or reordered, it shows up red.
 
-Example [a153 33 events, one refused payment, 13 Dec 2026](/blackbox/a153.accord-v2.testnet)
+[Open app](/blackbox/app) [Watch a real replay](/blackbox/a153.accord-v2.testnet)
 
-Recent agreements live from the app
+You let an AI agent negotiate or pay for you. Afterwards, how do you know what it did, and that nobody changed the story?
 
-- 01 [a154](/blackbox/a154.accord-v2.testnet) My first deal room · release 9 · 1 refused Settled
+/blackbox/a153.accord-v2.testnet
 
-- 02 [a153](/blackbox/a153.accord-v2.testnet) My first deal room · release 8 · 1 refused Settled
+Deal [a153.accord-v2.testnet](https://testnet.nearblocks.io/address/a153.accord-v2.testnet) A real "Try a deal" room on NEAR testnet, 13 Dec 2026: 33 steps from opening to settlement.
 
-- 03 [a152](/blackbox/a152.accord-v2.testnet) Liquidity reporting integration · release 8 Attested
+Edited or reordered? All 33 steps checked. None was edited or reordered. 33 entries · 33 pass · 0 fail · 0 not checked Missing steps? Could not check here whether on-chain steps are missing: the deal's list of on-chain steps could not be read. completeness: not checked
 
-- 04 [a151](/blackbox/a151.accord-v2.testnet) My first deal room · release 7 · 1 refused Settled
+- 01 Room created 17:31:14 UTC [tx](https://testnet.nearblocks.io/txns/8meZp8cuGf4pu9HQCEA19HUntQdvz7PP1E52fiLv2dwN) checked
 
-- 05 [a150](/blackbox/a150.accord-v2.testnet) My first deal room · release 7 · 1 refused Settled
+- 02 Terms proposed by the Sealed Table 17:32:08 UTC 32.00 tUSDC · 3 items [tx](https://testnet.nearblocks.io/txns/Fju89ncGdpncb7NgJHa6PNekHxx47R2kQYebim6rvK42) checked
 
-- 06 [a149](/blackbox/a149.accord-v2.testnet) My first deal room · release 7 · 1 refused Settled
+- 03 Agent key installed 17:32:46 UTC [tx](https://testnet.nearblocks.io/txns/QbXdjXpiWgqu1udLT5ZabvPTaGYDAsoR6VqGaYxfxui) checked
 
-- 07 [a148](/blackbox/a148.accord-v2.testnet) My first deal room · release 7 · 1 refused Settled
+- 04 Agent paid item 1 17:33:17 UTC 11.00 tUSDC [tx](https://testnet.nearblocks.io/txns/ExURhrofwCkjr1zDzWDMpzMBdTa39PcR5N76TN13cipd) checked
 
-- 08 [a147](/blackbox/a147.accord-v2.testnet) My first deal room · release 7 · 1 refused Settled
+- 05 Redirected payment refused 17:34:11 UTC ERR_PAYEE_MISMATCH [tx](https://testnet.nearblocks.io/txns/BgPhxGZUQhYgJD7os4bpQPY3FWs48vjyR7Rs4haNtJUV) checked The record matches its fingerprint binding checked The transaction is in the block it names inclusion checked NEAR's block producers approved that block witnesses checked The block is final on NEAR anchor · block 281,982,912 checked
 
-Opening one records it live: its transactions, one receipt each, and the receipt log's records about it, read from the app's public routes and checked here as they arrive.
+- 06 Agent key revoked 17:34:24 UTC [tx](https://testnet.nearblocks.io/txns/GqWMqrxiaZiCTbmKtB48QbCLtQW5GpB4weKxsbnRfjni) checked
+
+- 07 Settled 17:34:45 UTC 32.00 tUSDC paid [tx](https://testnet.nearblocks.io/txns/GNTN3iYG5DnyRcRr5UgxS42Zecxc2bazF2SrQcGYpYfe) checked
+
+7 of 33 steps shown. The contract refused the redirected payment, then the buyer revoked the agent's key. [Open the full replay](/blackbox/a153.accord-v2.testnet)
+
+How it works
+
+## Three steps. No account.
+
+- 01 Pick a deal Open the app and paste a deal's id, or pick a recent one. No account, no wallet, nothing to install.
+
+- 02 Watch the replay Every step appears in the order it happened: the deal opened, the terms agreed, each payment, any payment the contract refused, the agent's key switched off.
+
+- 03 See the verdict Each step gets a color, and you can open it to see why. checked It matches the public record it names. failed It does not match, for example it was edited or reordered. couldn't check It could not be checked here yet. The step says why.
+
+Who it's for
+
+## For anyone who has to trust what an agent did.
+
+- People who use AI agents See what your agent did for you, step by step, and check it yourself in your browser instead of taking its word for it.
+
+- Businesses that hire agents Send a client or partner one file. They can check it on their own computer, even offline, with no account.
+
+- Auditors and disputes When a payment is questioned, replay the deal: which payments went out, which were refused and why, in the order it happened.
+
+What a pass proves
+
+## What a green check means, and what it cannot tell you.
+
+### A green check means
+
+- The step really happened on NEAR, in the block it names, and says exactly what the blockchain says.
+
+- The agent's notes (what it meant to do, what came back) are the ones sealed at the time, once a public checkpoint on NEAR covers them. Change or reorder one and it fails.
+
+- The check ran on your own device: no account, no key, nothing uploaded.
+
+### It cannot tell you
+
+- Whether the file holds every step. A missing on-chain step is named when the blockchain can be read; a missing agent note is not caught.
+
+- Whether a service recorded everything it did. Only that what it recorded has not changed since.
+
+- Anything private. The deal's limits, instructions and negotiation stay out of the recording, which holds only fingerprints (hashes) of them.
+
+- That the check starts from NEAR's own block. Compare that block's hash with any NEAR explorer to be sure.
+
+Check one yourself
+
+## Don't take our word for it.
+
+### In your browser
+
+Open any deal's recording. Every step is checked on your device as it loads.
+
+[Open app](/blackbox/app)
+
+### With a file
+
+Export a recording from its page and send it to anyone. Dropped on a recording page or on [/verify](/verify#receipt), it is checked there and never uploaded. Change one byte and that step fails.
+
+### From the command line
+
+From platform/ in the repository, with no key:
+
+accord blackbox build --agreement a153.accord-v2.testnet --out a153.json accord blackbox verify a153.json
+
+On the example's file the last line reads blackbox: ok · 33 entries · 33 pass · 0 fail · 0 not checked. Edit one byte of a record and that entry fails and the command exits 1.
+
+Technical details for developers receipts, the receipt log, notary checkpoints, attestation
 
 What a recording holds accord.blackbox.v1
 
@@ -60,18 +130,6 @@ What it does not prove
 
 The claims and their limits are the same as everywhere else on this site.[Security](/security)[The format](https://github.com/Adityaakr/accord/blob/main/docs/blackbox.md)
 
-Check it yourself from platform/, no key
+Replay a deal and check it yourself.
 
-accord blackbox build --agreement a153.accord-v2.testnet --out a153.json
-
-accord blackbox verify a153.json
-
-On the example's file (export it from its page) the last line reads blackbox: ok · 33 entries · 33 pass · 0 fail · 0 not checked. Edit one byte of a record and that entry fails and the command exits 1. The same file opens on [/verify](/verify#receipt)
-
-Show it on your site static, links to the recording
-
-<a href="https://accordweb-production.up.railway.app/blackbox/a153.accord-v2.testnet" title="Replay and check this agent's recording"><img src="https://accordweb-production.up.railway.app/blackbox/badge.svg" alt="Recorded by Accord Black Box" width="214" height="28"></a>
-
-[![Recorded by Accord Black Box](https://accordweb-production.up.railway.app/blackbox/badge.svg)](https://accordweb-production.up.railway.app/blackbox/a153.accord-v2.testnet)
-
-The badge is a fixed picture: it never shows a result. It links to /blackbox/a153.accord-v2.testnet, where the recording is checked in the visitor's own browser.
+[Open app](/blackbox/app)
